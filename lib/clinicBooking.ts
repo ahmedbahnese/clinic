@@ -52,18 +52,6 @@ export function isBeforeClinicBookingStartDate(appointmentDate: string, clinicSt
   );
 }
 
-/** Follow-up visits at gastroenterology must always keep the standard 30-day horizon. */
-export function isGastroenterologyFollowUpService(
-  clinicId?: string,
-  serviceId?: string,
-  serviceName?: string
-): boolean {
-  return clinicId === 'gi' && (
-    serviceId === 'gi_follow_up' ||
-    Boolean(serviceName && serviceName.includes('متابعة'))
-  );
-}
-
 export function formatClinicBookingStartDate(date?: string): string {
   if (!date || !ISO_DATE_PATTERN.test(date)) return '';
   const [year, month, day] = date.split('-');

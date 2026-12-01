@@ -110,16 +110,6 @@ export async function submitBooking(data: BookingFormData): Promise<{
       };
     }
 
-    const maxHorizonDate = new Date();
-    maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + 30);
-    const maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
-    if (data.appointmentDate > maxHorizonString) {
-      return {
-        success: false,
-        error: 'الحجز الإلكتروني متاح بحد أقصى 30 يوماً مقدماً',
-      };
-    }
-
     // 8. Server validation of clinic operating days & calendar exceptions (Precedence Rule)
     const clinic = (await appointmentStore.getClinicByIdAsync(data.clinicId)) || appointmentStore.getClinicById(data.clinicId);
     if (!clinic || !clinic.isActive) {
@@ -127,25 +117,6 @@ export async function submitBooking(data: BookingFormData): Promise<{
         success: false,
         error: 'العيادة المختارة غير متاحة للحجز حالياً',
       };
-    }
-
-    const scheduleOverride = await appointmentStore.getClinicScheduleForDate(data.clinicId, data.appointmentDate);
-    if (scheduleOverride) {
-      if (scheduleOverride.isClosed) {
-        return {
-          success: false,
-          error: `العيادة مغلقة في هذا التاريخ${scheduleOverride.closureReason ? ': ' + scheduleOverride.closureReason : ' نظراً لعطلة رسمية أو ظرف طارئ.'}، يرجى اختيار تاريخ آخر.`,
-        };
-      }
-    } else {
-      const appointmentDateObj = new Date(data.appointmentDate + 'T12:00:00Z');
-      const dayOfWeek = appointmentDateObj.getUTCDay();
-      if (!clinic.daysOfWeek.includes(dayOfWeek)) {
-        return {
-          success: false,
-          error: 'العيادة المختارة لا تعمل في هذا اليوم (عطلة أسبوعية). يرجى اختيار يوم عمل رسمي للعيادة.',
-        };
-      }
     }
 
     // 9. A real, active service belonging to the selected clinic is mandatory.
@@ -170,6 +141,35 @@ export async function submitBooking(data: BookingFormData): Promise<{
         success: false,
         error: 'الخدمة المختارة غير متاحة في هذه العيادة أو تم إيقافها',
       };
+    }
+    const isServiceExceptionDate = matched.exceptionDate === data.appointmentDate;
+    const maxHorizonDate = new Date();
+    maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + 30);
+    const maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
+    if (data.appointmentDate > maxHorizonString && !isServiceExceptionDate) {
+      return {
+        success: false,
+        error: 'الحجز الإلكتروني متاح بحد أقصى 30 يوماً مقدماً، باستثناء يوم الاستثناء المحدد للخدمة',
+      };
+    }
+
+    const scheduleOverride = await appointmentStore.getClinicScheduleForDate(data.clinicId, data.appointmentDate);
+    if (scheduleOverride) {
+      if (scheduleOverride.isClosed && !isServiceExceptionDate) {
+        return {
+          success: false,
+          error: `العيادة مغلقة في هذا التاريخ${scheduleOverride.closureReason ? ': ' + scheduleOverride.closureReason : ' نظراً لعطلة رسمية أو ظرف طارئ.'}، يرجى اختيار تاريخ آخر.`,
+        };
+      }
+    } else if (!isServiceExceptionDate) {
+      const appointmentDateObj = new Date(data.appointmentDate + 'T12:00:00Z');
+      const dayOfWeek = appointmentDateObj.getUTCDay();
+      if (!clinic.daysOfWeek.includes(dayOfWeek)) {
+        return {
+          success: false,
+          error: 'العيادة المختارة لا تعمل في هذا اليوم (عطلة أسبوعية). يرجى اختيار يوم عمل رسمي للعيادة.',
+        };
+      }
     }
 
     // 9b. Date of birth is mandatory and is the authoritative source of the age.
@@ -216,4 +216,3 @@ export async function submitBooking(data: BookingFormData): Promise<{
     };
   }
 }
-
