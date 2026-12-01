@@ -1092,7 +1092,7 @@ class AppointmentServiceStore {
 
     // Regular services keep the 30-day horizon. A configured service exception
     // is an explicit override and may be booked even months in the future.
-    const isExtendedBooking = isExtendedBookingService(input.clinicId, matchedService?.id);
+    const isExtendedBooking = isExtendedBookingService(input.clinicId, matchedService?.id, matchedService?.isWalkInOnly);
     const bookingHorizonDays = isExtendedBooking ? 365 : 30;
     let maxHorizonString: string;
     if (clinic.bookingStartDate) {

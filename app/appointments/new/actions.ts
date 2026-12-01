@@ -144,7 +144,7 @@ export async function submitBooking(data: BookingFormData): Promise<{
       };
     }
     const isServiceExceptionDate = matched.exceptionDate === data.appointmentDate;
-    const isExtendedBooking = isExtendedBookingService(data.clinicId, matched.id);
+    const isExtendedBooking = isExtendedBookingService(data.clinicId, matched.id, matched.isWalkInOnly);
     const maxHorizonDate = new Date();
     maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + (isExtendedBooking ? 365 : 30));
     const maxHorizonString = maxHorizonDate.toISOString().split('T')[0];

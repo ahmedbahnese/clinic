@@ -52,9 +52,13 @@ export function isBeforeClinicBookingStartDate(appointmentDate: string, clinicSt
   );
 }
 
-/** The first-visit neuropsychiatry service accepts advance bookings beyond 30 days. */
-export function isExtendedBookingService(clinicId?: string, serviceId?: string): boolean {
-  return clinicId === 'neuro' && serviceId === 'neuro_first_visit';
+/** Bookable services accept advance bookings for up to one year. */
+export function isExtendedBookingService(
+  clinicId?: string,
+  serviceId?: string,
+  isWalkInOnly = false
+): boolean {
+  return Boolean(clinicId && serviceId && !isWalkInOnly);
 }
 
 export function formatClinicBookingStartDate(date?: string): string {

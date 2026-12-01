@@ -313,7 +313,7 @@ function NewAppointmentForm() {
       isException: boolean;
       maxCapacity: number;
     }[] = [];
-    const hasExtendedBooking = isExtendedBookingService(activeClinic.id, activeService?.id);
+    const hasExtendedBooking = isExtendedBookingService(activeClinic.id, activeService?.id, activeService?.isWalkInOnly);
     const candidateDates = getClinicBookingDateRange(
       bookingToday,
       BOOKING_START_DATE,
@@ -1039,7 +1039,7 @@ function NewAppointmentForm() {
                       <Calendar className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     </div>
 
-                    {isExtendedBookingService(activeClinic?.id, activeService?.id) && (
+                    {isExtendedBookingService(activeClinic?.id, activeService?.id, activeService?.isWalkInOnly) && (
                       <p className="text-[10.5px] text-[#124E4A] font-semibold mt-2">
                         تظهر دائمًا المواعيد المتاحة خلال الستة أشهر القادمة، وتتجدد القائمة تلقائيًا مع مرور الأيام.
                       </p>
@@ -1053,13 +1053,13 @@ function NewAppointmentForm() {
 
                     {activeClinic?.bookingStartDate && (
                       <p className="text-[10.5px] text-[#124E4A] font-semibold mt-1.5">
-                        أول موعد متاح للحجز في هذه العيادة هو {formatClinicBookingStartDate(activeClinic.bookingStartDate)}. يظهر التاريخ في القائمة عند دخوله ضمن نافذة الحجز الحالية (30 يومًا).
+                        أول موعد متاح للحجز في هذه العيادة هو {formatClinicBookingStartDate(activeClinic.bookingStartDate)}. يظهر التاريخ في القائمة عند دخوله ضمن نافذة العرض الحالية.
                       </p>
                     )}
 
                     {activeClinic?.bookingStartDate && availableDates.length === 0 && (
                       <p className="text-[10.5px] text-amber-700 mt-1">
-                        لا توجد مواعيد متاحة ضمن نافذة الحجز الحالية؛ سيظهر أول موعد عند دخوله ضمن الثلاثين يومًا التالية.
+                        لا توجد مواعيد متاحة ضمن نافذة العرض الحالية؛ ستظهر المواعيد الجديدة تلقائيًا مع دخولها في النافذة.
                       </p>
                     )}
 
