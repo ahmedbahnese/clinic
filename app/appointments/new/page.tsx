@@ -151,9 +151,14 @@ function NewAppointmentForm() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
-  const [extendedBookingWindow, setExtendedBookingWindow] = useState<0 | 1>(0);
+  const [bookingToday, setBookingToday] = useState(getTodayCairoDateString());
 
   const ticketRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setBookingToday(getTodayCairoDateString()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Initialize React Hook Form with Zod Resolver
   const {
@@ -310,24 +315,11 @@ function NewAppointmentForm() {
     }[] = [];
     const hasExtendedBooking = isExtendedBookingService(activeClinic.id, activeService?.id);
     const candidateDates = getClinicBookingDateRange(
-      getTodayCairoDateString(),
+      bookingToday,
       BOOKING_START_DATE,
       activeClinic.bookingStartDate,
-      hasExtendedBooking ? 365 : 30
+      hasExtendedBooking ? 180 : 30
     );
-    const extendedWindowStart = getTodayCairoDateString();
-    const extendedWindowEnd = getClinicBookingDateRange(
-      extendedWindowStart,
-      BOOKING_START_DATE,
-      activeClinic.bookingStartDate,
-      extendedBookingWindow === 0 ? 180 : 365
-    ).at(-1);
-    const extendedWindowStartDate = extendedBookingWindow === 0
-      ? extendedWindowStart
-      : getClinicBookingDateRange(extendedWindowStart, BOOKING_START_DATE, activeClinic.bookingStartDate, 180).at(-1) || extendedWindowStart;
-    const datesInWindow = hasExtendedBooking
-      ? candidateDates.filter((date) => date >= extendedWindowStartDate && (!extendedWindowEnd || date <= extendedWindowEnd))
-      : candidateDates;
     const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
     const allowedDays =
@@ -353,7 +345,7 @@ function NewAppointmentForm() {
     }
 
     // Respect the existing 30-day limit while applying a clinic-specific first date.
-    for (const dateStr of datesInWindow) {
+    for (const dateStr of candidateDates) {
       if (!hasExtendedBooking && dates.length >= 14) break;
       const d = new Date(`${dateStr}T12:00:00`);
       const dayOfWeek = d.getDay();
@@ -398,7 +390,7 @@ function NewAppointmentForm() {
     }
 
     return dates;
-  }, [activeClinic, activeService, clinicSchedules, extendedBookingWindow]);
+  }, [activeClinic, activeService, clinicSchedules, bookingToday]);
 
   // Default to first available date
   useEffect(() => {
@@ -1048,23 +1040,9 @@ function NewAppointmentForm() {
                     </div>
 
                     {isExtendedBookingService(activeClinic?.id, activeService?.id) && (
-                      <div className="flex flex-wrap items-center gap-2 mt-2">
-                        <span className="text-[10.5px] text-[#124E4A] font-semibold">الحجز متاح لمدة عام، وتُعرض المواعيد على فترتين كل منهما 6 أشهر:</span>
-                        <button
-                          type="button"
-                          onClick={() => setExtendedBookingWindow(0)}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${extendedBookingWindow === 0 ? 'bg-[#087F78] text-white border-[#087F78]' : 'bg-white text-[#087F78] border-teal-200'}`}
-                        >
-                          أول 6 أشهر
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setExtendedBookingWindow(1)}
-                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${extendedBookingWindow === 1 ? 'bg-[#087F78] text-white border-[#087F78]' : 'bg-white text-[#087F78] border-teal-200'}`}
-                        >
-                          آخر 6 أشهر
-                        </button>
-                      </div>
+                      <p className="text-[10.5px] text-[#124E4A] font-semibold mt-2">
+                        تظهر دائمًا المواعيد المتاحة خلال الستة أشهر القادمة، وتتجدد القائمة تلقائيًا مع مرور الأيام.
+                      </p>
                     )}
 
                     {errors.appointmentDate && (
@@ -1082,6 +1060,14 @@ function NewAppointmentForm() {
                     {activeClinic?.bookingStartDate && availableDates.length === 0 && (
                       <p className="text-[10.5px] text-amber-700 mt-1">
                         لا توجد مواعيد متاحة ضمن نافذة الحجز الحالية؛ سيظهر أول موعد عند دخوله ضمن الثلاثين يومًا التالية.
+                      </p>
+                    )}
+
+                    {activeClinic && (
+                      <p className="text-[10.5px] text-[#124E4A] font-semibold mt-1">
+                        أيام عمل العيادة: {['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت']
+                          .filter((_, day) => activeClinic.daysOfWeek?.includes(day))
+                          .join('، ') || 'حسب المواعيد المتاحة'}
                       </p>
                     )}
 
