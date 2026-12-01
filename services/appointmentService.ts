@@ -1,7 +1,7 @@
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment, AppointmentSlot, AppointmentStatus, CreateAppointmentInput, AuditLogItem, StaffUser, CancellationRequest } from '../types/index.ts';
 import { normalizeAndValidateEgyptianPhone, validatePatientName, generateReferenceNumber, canTransitionStatus, formatLocalDate, getTodayCairoDateString, validateGuardianNationalId, maskPatientName, normalizePatientName, validateDateOfBirth, BOOKING_START_DATE } from '../lib/rules.ts';
 import { generateBookingCode, hashBookingCode } from '../lib/trackingAccess.ts';
-import { formatClinicBookingStartDate, getLatestClinicBookingDate, isBeforeClinicBookingStartDate } from '../lib/clinicBooking.ts';
+import { formatClinicBookingStartDate, getLatestClinicBookingDate, isBeforeClinicBookingStartDate, isGastroenterologyFollowUpService } from '../lib/clinicBooking.ts';
 import { createClient } from '@supabase/supabase-js';
 import { createAdminClient, createUserClient, getSystemSupabaseClient, getAuthenticatedServerClient, isSupabaseConfigured, isSupabaseAdminConfigured, isMockStoreAllowed } from '../lib/supabase/admin.ts';
 import type { Database } from '../types/database.types.ts';
@@ -1100,7 +1100,8 @@ class AppointmentServiceStore {
       maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + 30);
       maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
     }
-    const isServiceExceptionDate = matchedService?.exceptionDate === input.appointmentDate;
+    const isGastroFollowUp = isGastroenterologyFollowUpService(input.clinicId, matchedService?.id, matchedService?.name);
+    const isServiceExceptionDate = !isGastroFollowUp && matchedService?.exceptionDate === input.appointmentDate;
     if (weeklyClosed && !isServiceExceptionDate) {
       return {
         success: false,
@@ -1110,7 +1111,7 @@ class AppointmentServiceStore {
     if (input.appointmentDate > maxHorizonString && !isServiceExceptionDate) {
       return { success: false, error: 'الحجز الإلكتروني متاح بحد أقصى 30 يوماً مقدماً، باستثناء يوم الاستثناء المحدد للخدمة.' };
     }
-    if (matchedService?.exceptionOnly && !isServiceExceptionDate) {
+    if (!isGastroFollowUp && matchedService?.exceptionOnly && !isServiceExceptionDate) {
       return { success: false, error: `الخدمة "${matchedService.name}" متاحة فقط في يوم الاستثناء المحدد.` };
     }
 

@@ -47,7 +47,7 @@ import {
   getTodayCairoDateString,
   BOOKING_START_DATE,
 } from '@/lib/rules';
-import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines } from '@/lib/clinicBooking';
+import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isGastroenterologyFollowUpService } from '@/lib/clinicBooking';
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment } from '@/types';
 
 // ============================================================================
@@ -319,7 +319,8 @@ function NewAppointmentForm() {
         ? activeClinic.daysOfWeek
         : [0, 1, 2, 3, 4, 6];
 
-    const hasServiceException = Boolean(activeService?.exceptionDate);
+    const isGastroFollowUp = isGastroenterologyFollowUpService(activeClinic.id, activeService?.id, activeService?.name);
+    const hasServiceException = Boolean(activeService?.exceptionDate) && !isGastroFollowUp;
     const serviceExceptionOnly = Boolean(activeService?.exceptionOnly && hasServiceException);
     const earliestAllowedDate = activeClinic.bookingStartDate || BOOKING_START_DATE;
     if (serviceExceptionOnly && activeService?.exceptionDate && activeService.exceptionDate >= earliestAllowedDate) {
@@ -368,7 +369,7 @@ function NewAppointmentForm() {
 
     // Keep regular clinic dates, but append a distant service exception so it
     // is visible even when it falls outside the normal 30-day list.
-    if (activeService?.exceptionDate && activeService.exceptionDate >= earliestAllowedDate && !dates.some((d) => d.dateStr === activeService.exceptionDate)) {
+    if (!isGastroFollowUp && activeService?.exceptionDate && activeService.exceptionDate >= earliestAllowedDate && !dates.some((d) => d.dateStr === activeService.exceptionDate)) {
       const exceptionDateObj = new Date(`${activeService.exceptionDate}T12:00:00Z`);
       const dayOfWeek = exceptionDateObj.getUTCDay();
       const [, mm, dd] = activeService.exceptionDate.split('-');
