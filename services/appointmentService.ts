@@ -1,7 +1,7 @@
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment, AppointmentSlot, AppointmentStatus, CreateAppointmentInput, AuditLogItem, StaffUser, CancellationRequest } from '../types/index.ts';
 import { normalizeAndValidateEgyptianPhone, validatePatientName, generateReferenceNumber, canTransitionStatus, formatLocalDate, getTodayCairoDateString, validateGuardianNationalId, maskPatientName, normalizePatientName, validateDateOfBirth, BOOKING_START_DATE } from '../lib/rules.ts';
 import { generateBookingCode, hashBookingCode } from '../lib/trackingAccess.ts';
-import { formatClinicBookingStartDate, getLatestClinicBookingDate, isBeforeClinicBookingStartDate } from '../lib/clinicBooking.ts';
+import { formatClinicBookingStartDate, getLatestClinicBookingDate, isBeforeClinicBookingStartDate, isExtendedBookingService } from '../lib/clinicBooking.ts';
 import { createClient } from '@supabase/supabase-js';
 import { createAdminClient, createUserClient, getSystemSupabaseClient, getAuthenticatedServerClient, isSupabaseConfigured, isSupabaseAdminConfigured, isMockStoreAllowed } from '../lib/supabase/admin.ts';
 import type { Database } from '../types/database.types.ts';
@@ -1092,12 +1092,14 @@ class AppointmentServiceStore {
 
     // Regular services keep the 30-day horizon. A configured service exception
     // is an explicit override and may be booked even months in the future.
+    const isExtendedBooking = isExtendedBookingService(input.clinicId, matchedService?.id);
+    const bookingHorizonDays = isExtendedBooking ? 365 : 30;
     let maxHorizonString: string;
     if (clinic.bookingStartDate) {
-      maxHorizonString = getLatestClinicBookingDate(todayCairo, 30);
+      maxHorizonString = getLatestClinicBookingDate(todayCairo, bookingHorizonDays);
     } else {
       const maxHorizonDate = new Date();
-      maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + 30);
+      maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + bookingHorizonDays);
       maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
     }
     const isServiceExceptionDate = matchedService?.exceptionDate === input.appointmentDate;
@@ -1107,7 +1109,7 @@ class AppointmentServiceStore {
         error: 'العيادة المختارة لا تعمل في هذا اليوم (عطلة أسبوعية). يرجى اختيار يوم عمل رسمي للعيادة.',
       };
     }
-    if (input.appointmentDate > maxHorizonString && !isServiceExceptionDate) {
+    if (input.appointmentDate > maxHorizonString && !isServiceExceptionDate && !isExtendedBooking) {
       return { success: false, error: 'الحجز الإلكتروني متاح بحد أقصى 30 يوماً مقدماً، باستثناء يوم الاستثناء المحدد للخدمة.' };
     }
     if (matchedService?.exceptionOnly && !isServiceExceptionDate) {

@@ -6,6 +6,7 @@ import { normalizeAndValidateEgyptianPhone, validatePatientName, validateGuardia
 import { checkIpRateLimit } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import type { Appointment } from '@/types';
+import { isExtendedBookingService } from '@/lib/clinicBooking';
 
 export interface BookingFormData {
   clinicId: string;
@@ -143,10 +144,11 @@ export async function submitBooking(data: BookingFormData): Promise<{
       };
     }
     const isServiceExceptionDate = matched.exceptionDate === data.appointmentDate;
+    const isExtendedBooking = isExtendedBookingService(data.clinicId, matched.id);
     const maxHorizonDate = new Date();
-    maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + 30);
+    maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + (isExtendedBooking ? 365 : 30));
     const maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
-    if (data.appointmentDate > maxHorizonString && !isServiceExceptionDate) {
+    if (data.appointmentDate > maxHorizonString && !isServiceExceptionDate && !isExtendedBooking) {
       return {
         success: false,
         error: 'الحجز الإلكتروني متاح بحد أقصى 30 يوماً مقدماً، باستثناء يوم الاستثناء المحدد للخدمة',

@@ -47,7 +47,7 @@ import {
   getTodayCairoDateString,
   BOOKING_START_DATE,
 } from '@/lib/rules';
-import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines } from '@/lib/clinicBooking';
+import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isExtendedBookingService } from '@/lib/clinicBooking';
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment } from '@/types';
 
 // ============================================================================
@@ -151,6 +151,7 @@ function NewAppointmentForm() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
+  const [extendedBookingWindow, setExtendedBookingWindow] = useState<0 | 1>(0);
 
   const ticketRef = useRef<HTMLDivElement>(null);
 
@@ -307,11 +308,26 @@ function NewAppointmentForm() {
       isException: boolean;
       maxCapacity: number;
     }[] = [];
+    const hasExtendedBooking = isExtendedBookingService(activeClinic.id, activeService?.id);
     const candidateDates = getClinicBookingDateRange(
       getTodayCairoDateString(),
       BOOKING_START_DATE,
-      activeClinic.bookingStartDate
+      activeClinic.bookingStartDate,
+      hasExtendedBooking ? 365 : 30
     );
+    const extendedWindowStart = getTodayCairoDateString();
+    const extendedWindowEnd = getClinicBookingDateRange(
+      extendedWindowStart,
+      BOOKING_START_DATE,
+      activeClinic.bookingStartDate,
+      extendedBookingWindow === 0 ? 180 : 365
+    ).at(-1);
+    const extendedWindowStartDate = extendedBookingWindow === 0
+      ? extendedWindowStart
+      : getClinicBookingDateRange(extendedWindowStart, BOOKING_START_DATE, activeClinic.bookingStartDate, 180).at(-1) || extendedWindowStart;
+    const datesInWindow = hasExtendedBooking
+      ? candidateDates.filter((date) => date >= extendedWindowStartDate && (!extendedWindowEnd || date <= extendedWindowEnd))
+      : candidateDates;
     const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
     const allowedDays =
@@ -337,8 +353,8 @@ function NewAppointmentForm() {
     }
 
     // Respect the existing 30-day limit while applying a clinic-specific first date.
-    for (const dateStr of candidateDates) {
-      if (dates.length >= 14) break;
+    for (const dateStr of datesInWindow) {
+      if (!hasExtendedBooking && dates.length >= 14) break;
       const d = new Date(`${dateStr}T12:00:00`);
       const dayOfWeek = d.getDay();
       const [, mm, dd] = dateStr.split('-');
@@ -382,7 +398,7 @@ function NewAppointmentForm() {
     }
 
     return dates;
-  }, [activeClinic, activeService, clinicSchedules]);
+  }, [activeClinic, activeService, clinicSchedules, extendedBookingWindow]);
 
   // Default to first available date
   useEffect(() => {
@@ -1030,6 +1046,26 @@ function NewAppointmentForm() {
                       </select>
                       <Calendar className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     </div>
+
+                    {isExtendedBookingService(activeClinic?.id, activeService?.id) && (
+                      <div className="flex flex-wrap items-center gap-2 mt-2">
+                        <span className="text-[10.5px] text-[#124E4A] font-semibold">الحجز متاح لمدة عام، وتُعرض المواعيد على فترتين كل منهما 6 أشهر:</span>
+                        <button
+                          type="button"
+                          onClick={() => setExtendedBookingWindow(0)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${extendedBookingWindow === 0 ? 'bg-[#087F78] text-white border-[#087F78]' : 'bg-white text-[#087F78] border-teal-200'}`}
+                        >
+                          أول 6 أشهر
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setExtendedBookingWindow(1)}
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${extendedBookingWindow === 1 ? 'bg-[#087F78] text-white border-[#087F78]' : 'bg-white text-[#087F78] border-teal-200'}`}
+                        >
+                          آخر 6 أشهر
+                        </button>
+                      </div>
+                    )}
 
                     {errors.appointmentDate && (
                       <p className="text-[11px] text-red-600 mt-1 font-medium">
