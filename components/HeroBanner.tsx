@@ -22,7 +22,7 @@ export function HeroBanner({ section }: HeroBannerProps) {
 
   const content = (section?.content || {}) as Partial<HeroSectionContent>;
 
-  const badgeText = section?.badge_text || 'الحجز الإلكتروني متاح الآن لجميع عيادات الأسبوع';
+  const badgeText = section?.badge_text || 'الحجز الإلكتروني متاح الآن';
   const title = section?.title || 'العيادات الخارجية';
   const subtitle = section?.subtitle || 'مستشفى الأطفال التخصصي بالبحيرة';
   const description =

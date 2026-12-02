@@ -209,6 +209,7 @@ export interface ClinicPresentation {
   location?: string;
   working_hours?: string;
   working_days?: string[];
+  days_of_week?: number[]; // DB column on clinics: 0 = Sunday … 6 = Saturday
   display_order: number;
   is_featured_on_homepage: boolean;
   english_title?: string;

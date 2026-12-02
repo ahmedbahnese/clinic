@@ -27,6 +27,26 @@ async function safeRevalidatePath(pathStr: string) {
   }
 }
 
+// DB days_of_week uses 0 = Sunday … 6 = Saturday. Homepage cards show
+// Arabic day names; when the DB has no days, the caller falls back to the
+// per-clinic map in ClinicsShowcase.
+const ARABIC_DAY_NAMES = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+function toArabicDayNames(days?: number[] | null): string[] | undefined {
+  if (!days || days.length === 0) return undefined;
+  return [...days]
+    .sort((a, b) => a - b)
+    .map((d) => ARABIC_DAY_NAMES[d])
+    .filter((d): d is string => Boolean(d));
+}
+
+function withWorkingDays(c: ClinicPresentation): ClinicPresentation {
+  return {
+    ...c,
+    working_days: c.working_days?.length ? c.working_days : toArabicDayNames(c.days_of_week),
+  };
+}
+
 export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   id: 'default',
   site_name: 'BSCH Clinics',
@@ -71,7 +91,7 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSection[] = [
     is_visible: true,
     title: 'العيادات الخارجية',
     subtitle: 'مستشفى الأطفال التخصصي بالبحيرة',
-    badge_text: 'الحجز الإلكتروني متاح الآن لجميع عيادات الأسبوع',
+    badge_text: 'الحجز الإلكتروني متاح الآن',
     content: {
       description:
         'منظومة حجز رقمية متكاملة لتقديم رعاية طبية فائقة لأطفال محافظة البحيرة. احجز موعدك بالاسم ورقم الهاتف بدون تسجيل حساب، وتجنب طوابير الانتظار.',
@@ -99,9 +119,9 @@ export const DEFAULT_HOMEPAGE_SECTIONS: HomepageSection[] = [
     subtitle: 'أرقام موثقة تعكس حجم الخدمة الطبية المتطورة',
     content: {
       items: [
-        { value: '٨ عيادات', label: 'عيادات تخصصية دقيقة', desc: 'قلب، أعصاب، أسنان، جراحة، وغيرها', icon: 'Stethoscope', accent_color: '#087F78', bg_color: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
+        { value: '٦ عيادات', label: 'عيادات تخصصية دقيقة', desc: 'إيكو، أسنان، جهاز هضمي، تغذية، سمعيات، نفسية وعصبية', icon: 'Stethoscope', accent_color: '#087F78', bg_color: 'bg-emerald-50 text-emerald-700 border-emerald-100' },
         { value: '١٠٠٪ رقمي', label: 'حجز إلكتروني منظم', desc: 'بدون طوابير شباك وبأرقام دور متتابعة', icon: 'CalendarCheck2', accent_color: '#0D5F5A', bg_color: 'bg-teal-50 text-teal-700 border-teal-100' },
-        { value: 'نخبة طبية', label: 'أطباء واستشاريون', desc: 'كوادر مؤهلة في طب وجراحة الأطفال', icon: 'Award', accent_color: '#0284C7', bg_color: 'bg-sky-50 text-sky-700 border-sky-100' },
+        { value: 'نخبة طبية', label: 'أطباء واستشاريون', desc: 'كوادر مؤهلة في طب الأطفال', icon: 'Award', accent_color: '#0284C7', bg_color: 'bg-sky-50 text-sky-700 border-sky-100' },
         { value: 'رعاية فائقة', label: 'أحدث التجهيزات الطبية', desc: 'عيادات تخصصية متكاملة لخدمة أطفال البحيرة', icon: 'ShieldCheck', accent_color: '#087F78', bg_color: 'bg-emerald-50/70 text-emerald-800 border-emerald-200/60' },
       ],
     },
@@ -248,14 +268,14 @@ export const DEFAULT_NAV_ITEMS: NavigationItem[] = [
 ];
 
 export const DEFAULT_CLINICS_PRESENTATION: ClinicPresentation[] = [
-  { id: 'cardio', name: 'عيادة قلب الأطفال', english_title: 'Pediatric Cardiology', description: 'تشخيص ومتابعة عيوب القلب الخلقية، أمراض الصمامات، واضطراب نبض القلب.', location: 'الدور الرابع - عيادة 1', working_hours: '08:30-14:00', display_order: 1, is_featured_on_homepage: true, accent_color: '#DC2626', icon_name: 'HeartPulse', is_hospital_confirmed: false, is_active: true },
-  { id: 'echo', name: 'عيادة الإيكو والموجات الصوتية', english_title: 'Echocardiography Unit', description: 'فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال.', location: 'أمام عيادة القلب - الدور الرابع', working_hours: '08:30-14:00', display_order: 2, is_featured_on_homepage: true, accent_color: '#0284C7', icon_name: 'Activity', is_hospital_confirmed: false, is_active: true },
-  { id: 'dentistry', name: 'عيادة طب أسنان الأطفال', english_title: 'Pediatric Dentistry', description: 'فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر.', location: 'الدور الأرضي - عيادة 1', working_hours: '08:30-14:00', display_order: 3, is_featured_on_homepage: true, accent_color: '#0D9488', icon_name: 'Smile', is_hospital_confirmed: false, is_active: true },
-  { id: 'neuro', name: 'عيادة النفسية والعصبية', english_title: 'Pediatric Neurology', description: 'متابعة نوبات الصرع والتشنجات، تأخر التطور الحركي، وفرط الحركة وتشتت الانتباه.', location: 'الدور الرابع - عيادة 2', working_hours: '08:30-14:00', display_order: 4, is_featured_on_homepage: true, accent_color: '#7C3AED', icon_name: 'Brain', is_hospital_confirmed: false, is_active: true },
-  { id: 'gi', name: 'عيادة الجهاز الهضمي', english_title: 'Gastroenterology & Hepatology', description: 'علاج حساسية القمح، الارتجاع المريئي، اضطرابات الهضم والتهابات المعدة والأمعاء.', location: 'الدور الثاني - عيادة 6', working_hours: '08:30-14:00', display_order: 5, is_featured_on_homepage: true, accent_color: '#D97706', icon_name: 'Pill', is_hospital_confirmed: false, is_active: true },
-  { id: 'nutrition', name: 'عيادة التغذية ومتابعة النمو', english_title: 'Clinical Nutrition', description: 'تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن.', location: 'الدور الثالث - عيادة 3', working_hours: '08:30-14:00', display_order: 6, is_featured_on_homepage: true, accent_color: '#16A34A', icon_name: 'Baby', is_hospital_confirmed: false, is_active: true },
-  { id: 'audiology', name: 'عيادة السمعيات وتخطيط السمع', english_title: 'Audiology Clinic', description: 'المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة.', location: 'الدور الأرضي - عيادة 4', working_hours: '08:30-14:00', display_order: 7, is_featured_on_homepage: true, accent_color: '#2563EB', icon_name: 'Ear', is_hospital_confirmed: false, is_active: true },
-  { id: 'surgery', name: 'عيادة جراحة الأطفال', english_title: 'Pediatric Surgery', description: 'مناظرة جراحات الفتق، الخصية المعلقة، التشوهات الخلقية، وجراحات الجهاز البولي.', location: 'الدور الثاني - عيادة 2', working_hours: '08:30-14:00', display_order: 8, is_featured_on_homepage: true, accent_color: '#E11D48', icon_name: 'Scissors', is_hospital_confirmed: false, is_active: true },
+  // Only the 6 real, active clinics. There is no paediatric cardiology or
+  // paediatric surgery clinic on the live site — do not re-add them here.
+  { id: 'echo', name: 'عيادة الإيكو والموجات الصوتية', english_title: 'Echocardiography Unit', description: 'فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال.', location: 'أمام عيادة القلب - الدور الرابع', working_hours: '08:30-14:00', working_days: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'], days_of_week: [0, 1, 2, 3, 4, 6], display_order: 1, is_featured_on_homepage: true, accent_color: '#0284C7', icon_name: 'Activity', is_hospital_confirmed: false, is_active: true },
+  { id: 'dentistry', name: 'عيادة طب أسنان الأطفال', english_title: 'Pediatric Dentistry', description: 'فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر.', location: 'الدور الأرضي - عيادة 1', working_hours: '08:30-14:00', working_days: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'], days_of_week: [0, 1, 2, 3, 4, 6], display_order: 2, is_featured_on_homepage: true, accent_color: '#0D9488', icon_name: 'Smile', is_hospital_confirmed: false, is_active: true },
+  { id: 'neuro', name: 'عيادة النفسية والعصبية', english_title: 'Pediatric Neurology', description: 'متابعة نوبات الصرع والتشنجات، تأخر التطور الحركي، وفرط الحركة وتشتت الانتباه.', location: 'الدور الرابع - عيادة 2', working_hours: '08:30-14:00', working_days: ['السبت'], days_of_week: [6], display_order: 3, is_featured_on_homepage: true, accent_color: '#7C3AED', icon_name: 'Brain', is_hospital_confirmed: false, is_active: true },
+  { id: 'gi', name: 'عيادة الجهاز الهضمي', english_title: 'Gastroenterology & Hepatology', description: 'علاج حساسية القمح، الارتجاع المريئي، اضطرابات الهضم والتهابات المعدة والأمعاء.', location: 'الدور الثاني - عيادة 6', working_hours: '08:30-14:00', working_days: ['الثلاثاء', 'السبت'], days_of_week: [2, 6], display_order: 4, is_featured_on_homepage: true, accent_color: '#D97706', icon_name: 'Pill', is_hospital_confirmed: false, is_active: true },
+  { id: 'nutrition', name: 'عيادة التغذية ومتابعة النمو', english_title: 'Clinical Nutrition', description: 'تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن.', location: 'الدور الثالث - عيادة 3', working_hours: '08:30-14:00', working_days: ['الأحد', 'الأربعاء', 'الخميس'], days_of_week: [0, 3, 4], display_order: 5, is_featured_on_homepage: true, accent_color: '#16A34A', icon_name: 'Baby', is_hospital_confirmed: false, is_active: true },
+  { id: 'audiology', name: 'عيادة السمعيات وتخطيط السمع', english_title: 'Audiology Clinic', description: 'المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة.', location: 'الدور الأرضي - عيادة 4', working_hours: '08:30-14:00', working_days: ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'], days_of_week: [0, 1, 2, 3, 4, 6], display_order: 6, is_featured_on_homepage: true, accent_color: '#2563EB', icon_name: 'Ear', is_hospital_confirmed: false, is_active: true },
 ];
 
 export const PRECONFIGURED_MEDIA_ASSETS: MediaAsset[] = [
@@ -303,7 +323,7 @@ class CmsService {
           supabase.from('website_settings').select('*').eq('id', 'default').single(),
           supabase.from('homepage_sections').select('*').order('display_order', { ascending: true }),
           supabase.from('navigation_items').select('*').order('display_order', { ascending: true }),
-          supabase.from('clinics').select('id, name, description, location, working_hours, display_order, is_featured_on_homepage, english_title, accent_color, icon_name, is_hospital_confirmed, is_active').eq('is_active', true).order('display_order', { ascending: true }),
+          supabase.from('clinics').select('id, name, description, location, working_hours, days_of_week, display_order, is_featured_on_homepage, english_title, accent_color, icon_name, is_hospital_confirmed, is_active').eq('is_active', true).order('display_order', { ascending: true }),
         ]);
 
         const settings = (settingsRes.data as unknown as WebsiteSettings) || this.settings;
@@ -321,7 +341,8 @@ class CmsService {
           }))
           .filter((n) => n.is_visible !== false && n.is_active !== false)
           .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
-        const clinics = (clinicsRes.data as unknown as ClinicPresentation[]) || this.clinicsPresentation;
+        const rawClinics = (clinicsRes.data as unknown as ClinicPresentation[]) || this.clinicsPresentation;
+        const clinics = rawClinics.map(withWorkingDays);
 
         return {
           settings,
@@ -364,7 +385,7 @@ class CmsService {
           supabase.from('website_settings').select('*').eq('id', 'default').single(),
           supabase.from('homepage_sections').select('*').order('display_order', { ascending: true }),
           supabase.from('navigation_items').select('*').order('display_order', { ascending: true }),
-          supabase.from('clinics').select('id, name, description, location, working_hours, display_order, is_featured_on_homepage, english_title, accent_color, icon_name, is_hospital_confirmed, is_active').order('display_order', { ascending: true }),
+          supabase.from('clinics').select('id, name, description, location, working_hours, days_of_week, display_order, is_featured_on_homepage, english_title, accent_color, icon_name, is_hospital_confirmed, is_active').order('display_order', { ascending: true }),
           supabase.from('media_assets').select('*').order('created_at', { ascending: false }),
         ]);
 
@@ -383,7 +404,7 @@ class CmsService {
             target: n.target || (n.is_external ? '_blank' : '_self'),
           })).sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0));
         }
-        if (clinicsRes.data && clinicsRes.data.length > 0) this.clinicsPresentation = clinicsRes.data as unknown as ClinicPresentation[];
+        if (clinicsRes.data && clinicsRes.data.length > 0) this.clinicsPresentation = (clinicsRes.data as unknown as ClinicPresentation[]).map(withWorkingDays);
         if (mediaRes.data && mediaRes.data.length > 0) {
           assets = mediaRes.data as unknown as MediaAsset[];
         }

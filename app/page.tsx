@@ -83,7 +83,7 @@ export default async function HomePage() {
         <PrimaryActionCards section={getSection('primary_actions')} />
         {renderAnnouncementAt('after_primary_actions')}
 
-        {/* 6. Comprehensive 8-Clinic Responsive Showcase with Direct Booking Links */}
+        {/* 6. Comprehensive 6-Clinic Responsive Showcase with Direct Booking Links */}
         <ClinicsShowcase clinics={clinics} />
         {renderAnnouncementAt('after_clinics')}
 

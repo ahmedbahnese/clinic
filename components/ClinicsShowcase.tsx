@@ -62,15 +62,12 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
     }
   };
 
+  // Fallback shown only when the CMS returns no clinics. Must mirror the
+  // 6 real, active clinics — never invent cardiology, growth, speech or
+  // surgery clinics (they do not exist on the live site).
+  // working_days use Arabic day names, Sunday-first order.
+  const SAT_TO_THU = ['السبت', 'الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
   const defaultClinics = [
-    {
-      id: 'cardio',
-      name: 'عيادة قلب الأطفال',
-      english_title: 'Pediatric Cardiology',
-      description: 'تشخيص ومتابعة عيوب القلب الخلقية، أمراض الصمامات، واضطراب نبض القلب.',
-      accent_color: '#DC2626',
-      icon_name: 'Heart',
-    },
     {
       id: 'echo',
       name: 'عيادة الإيكو والموجات الصوتية',
@@ -78,6 +75,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
       description: 'فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال.',
       accent_color: '#0284C7',
       icon_name: 'Activity',
+      working_days: SAT_TO_THU,
     },
     {
       id: 'dentistry',
@@ -86,6 +84,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
       description: 'فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر.',
       accent_color: '#0D9488',
       icon_name: 'Smile',
+      working_days: SAT_TO_THU,
     },
     {
       id: 'neuro',
@@ -94,40 +93,63 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
       description: 'متابعة نوبات الصرع والتشنجات، تأخر التطور الحركي، وفرط الحركة وتشتت الانتباه.',
       accent_color: '#4F46E5',
       icon_name: 'Brain',
+      working_days: ['السبت'],
+    },
+    {
+      id: 'gi',
+      name: 'عيادة الجهاز الهضمي',
+      english_title: 'Gastroenterology & Hepatology',
+      description: 'علاج حساسية القمح، الارتجاع المريئي، اضطرابات الهضم والتهابات المعدة والأمعاء.',
+      accent_color: '#D97706',
+      icon_name: 'Pill',
+      working_days: ['الثلاثاء', 'السبت'],
     },
     {
       id: 'nutrition',
-      name: 'عيادة التغذية العلاجية',
+      name: 'عيادة التغذية ومتابعة النمو',
       english_title: 'Clinical Nutrition',
-      description: 'علاج سوء التغذية، النحافة الشديدة، حساسية الألبان والطعام، وسمنة الأطفال.',
-      accent_color: '#059669',
-      icon_name: 'Pill',
-    },
-    {
-      id: 'growth',
-      name: 'عيادة النمو والغدد الصماء',
-      english_title: 'Growth & Endocrinology',
-      description: 'تقييم قصر القامة، اضطرابات هرمون النمو، نشاط الغدة الدرقية، وسكري الأطفال.',
-      accent_color: '#D97706',
+      description: 'تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن.',
+      accent_color: '#16A34A',
       icon_name: 'Baby',
+      working_days: ['الأحد', 'الأربعاء', 'الخميس'],
     },
     {
-      id: 'phonetics',
-      name: 'عيادة التخاطب وتنمية المهارات',
-      english_title: 'Phonetics & Speech',
-      description: 'جلسات علاج تأخر الكلام، اللدغات والتأتأة، وصعوبات التواصل اللغوي للأطفال.',
-      accent_color: '#7C3AED',
+      id: 'audiology',
+      name: 'عيادة السمعيات وتخطيط السمع',
+      english_title: 'Audiology Clinic',
+      description: 'المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة.',
+      accent_color: '#2563EB',
       icon_name: 'Ear',
-    },
-    {
-      id: 'surgery',
-      name: 'عيادة جراحة الأطفال التخصصية',
-      english_title: 'Pediatric Surgery',
-      description: 'مناظرة حالات الفتق الإربي، الخصية المعلقة، وتجهيز العمليات الجراحية المجدولة.',
-      accent_color: '#E11D48',
-      icon_name: 'Scissors',
+      working_days: SAT_TO_THU,
     },
   ];
+
+  // Real working days per clinic (0 = Sunday … 6 = Saturday in the DB).
+  // Used when a CMS clinic row has no working_days of its own.
+  const FALLBACK_WORKING_DAYS: Record<string, string[]> = {
+    echo: SAT_TO_THU,
+    dentistry: SAT_TO_THU,
+    audiology: SAT_TO_THU,
+    neuro: ['السبت'],
+    gi: ['الثلاثاء', 'السبت'],
+    nutrition: ['الأحد', 'الأربعاء', 'الخميس'],
+  };
+
+  const ARABIC_WEEK_ORDER = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+  function formatWorkingDays(clinic: { id: string; working_days?: string[] }): string {
+    const days = clinic.working_days?.length
+      ? clinic.working_days
+      : FALLBACK_WORKING_DAYS[clinic.id];
+    if (!days?.length) return 'حسب جدول العيادة';
+    const sorted = [...days].sort(
+      (a, b) => ARABIC_WEEK_ORDER.indexOf(a) - ARABIC_WEEK_ORDER.indexOf(b)
+    );
+    if (sorted.length === 1) return `${sorted[0]} فقط`;
+    if (sorted.length === 6 && !sorted.includes('الجمعة')) return 'السبت - الخميس';
+    if (sorted.length === 2) return `${sorted[0]} و${sorted[1]}`;
+    return `${sorted.slice(0, -1).join('، ')} و${sorted[sorted.length - 1]}`;
+  }
 
   const items = clinics && clinics.length > 0
     ? clinics
@@ -223,7 +245,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
                 <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] font-medium text-[#5A6B82]">
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-[#087F78]" />
-                    السبت - الخميس
+                    {formatWorkingDays(clinic)}
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <Clock className="w-3 h-3 text-[#087F78]" />

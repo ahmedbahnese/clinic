@@ -16,9 +16,9 @@ export function TrustStatsBar({ section }: TrustStatsBarProps) {
   const defaultStats = [
     {
       icon: Stethoscope,
-      value: '٨ عيادات',
+      value: '٦ عيادات',
       label: 'عيادات تخصصية دقيقة',
-      description: 'قلب، أعصاب، أسنان، جراحة، وغيرها',
+      description: 'إيكو، أسنان، جهاز هضمي، تغذية، سمعيات، نفسية وعصبية',
       accentBg: 'bg-emerald-50 text-emerald-700 border-emerald-100',
     },
     {
@@ -32,7 +32,7 @@ export function TrustStatsBar({ section }: TrustStatsBarProps) {
       icon: Award,
       value: 'نخبة طبية',
       label: 'أطباء واستشاريون',
-      description: 'كوادر مؤهلة في طب وجراحة الأطفال',
+      description: 'كوادر مؤهلة في طب الأطفال',
       accentBg: 'bg-sky-50 text-sky-700 border-sky-100',
     },
     {
