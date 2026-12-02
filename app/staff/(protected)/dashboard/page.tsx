@@ -1022,7 +1022,7 @@ export default function StaffDashboardPage() {
     setNewServiceDocs((service.requiredDocuments || []).join('\n'));
     setNewServiceInstructions(service.instructions || '');
     setNewServiceWalkInOnly(Boolean(service.isWalkInOnly));
-    setNewServiceExceptionDate(service.exceptionDate || '');
+    setNewServiceExceptionDate('');
     setNewServiceExceptionDates((service.exceptions || []).map((exception) => exception.exceptionDate).join('\n') || service.exceptionDate || '');
     setNewServiceExceptionCapacity(service.exceptionCapacity ?? service.maxDailyCapacity ?? 20);
     setNewServiceExceptionOnly(Boolean(service.exceptionOnly));
@@ -4064,18 +4064,32 @@ export default function StaffDashboardPage() {
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-sky-200 bg-sky-50/70 p-3">
                     <div>
-                      <label className="block text-3xs font-bold text-sky-900 mb-1">أيام الاستثناء لهذه الخدمة (تاريخ في كل سطر)</label>
-                      <textarea
-                        rows={3}
-                        value={newServiceExceptionDates}
-                        onChange={(e) => {
-                          setNewServiceExceptionDates(e.target.value);
-                          setNewServiceExceptionDate(e.target.value.split(/\n|،|,/).map((date) => date.trim()).find(Boolean) || '');
-                        }}
-                        placeholder="2027-01-15\n2027-02-20"
-                        className="w-full px-2.5 py-2 rounded-lg border border-sky-200 text-sm bg-white font-mono"
-                      />
-                      <div className="flex flex-wrap gap-1 mt-1">
+                      <label className="block text-3xs font-bold text-sky-900 mb-1">إضافة يوم استثناء من التقويم</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="date"
+                          value={newServiceExceptionDate}
+                          min={formatLocalDate()}
+                          onChange={(e) => setNewServiceExceptionDate(e.target.value)}
+                          className="flex-1 px-2.5 py-2 rounded-lg border border-sky-200 text-sm bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!newServiceExceptionDate) return;
+                            const dates = newServiceExceptionDates.split(/\n|،|,/).map((date) => date.trim()).filter(Boolean);
+                            if (!dates.includes(newServiceExceptionDate)) {
+                              setNewServiceExceptionDates([...dates, newServiceExceptionDate].join('\n'));
+                            }
+                            setNewServiceExceptionDate('');
+                          }}
+                          disabled={!newServiceExceptionDates}
+                          className="px-3 py-2 rounded-lg bg-sky-600 text-white text-xs font-bold disabled:opacity-40"
+                        >
+                          إضافة
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-2">
                         {newServiceExceptionDates.split(/\n|،|,/).map((date) => date.trim()).filter(Boolean).map((date) => (
                           <button
                             key={date}
@@ -4099,7 +4113,7 @@ export default function StaffDashboardPage() {
                         type="number"
                         min="1"
                         value={newServiceExceptionCapacity}
-                        disabled={!newServiceExceptionDate}
+                        disabled={!newServiceExceptionDates}
                         onChange={(e) => setNewServiceExceptionCapacity(Number(e.target.value))}
                         className="w-full px-2.5 py-2 rounded-lg border border-sky-200 text-sm font-mono bg-white disabled:bg-slate-100"
                       />
@@ -4111,7 +4125,7 @@ export default function StaffDashboardPage() {
                       <input
                         type="checkbox"
                         checked={newServiceExceptionOnly}
-                        disabled={!newServiceExceptionDate}
+                        disabled={!newServiceExceptionDates}
                         onChange={(e) => setNewServiceExceptionOnly(e.target.checked)}
                         className="mt-0.5 accent-sky-600"
                       />
