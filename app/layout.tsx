@@ -27,7 +27,7 @@ export const metadata: Metadata = {
     statusBarStyle: 'default',
     title: 'عيادات مستشفى الأطفال التخصصي',
   },
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://bsch-clinics.gov.eg'),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://bsch-clinic.com'),
   title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
   description: 'منصة حجز المواعيد والاستعلام للعيادات الخارجية بمستشفى الأطفال التخصصي بالبحيرة — احجز موعدك بالاسم ورقم الهاتف فقط وتابع حالة حجزك وتعليمات الحضور.',
   icons: {

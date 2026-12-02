@@ -8,12 +8,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "test": "node --test lib/rules.test.ts lib/security.test.ts lib/persistence.test.ts lib/otp.test.ts lib/announcementVisibility.test.ts lib/pwaInstall.test.ts lib/clinicBooking.test.ts",
+    "test": "OTP_HASH_SECRET=test-only-local-secret node --test lib/rules.test.ts lib/security.test.ts lib/persistence.test.ts lib/otp.test.ts lib/announcementVisibility.test.ts lib/pwaInstall.test.ts lib/clinicBooking.test.ts",
     "test:integration": "node --test tests/integration/supabase-rls.test.ts",
     "clean": "node -e \"try { require('fs').rmSync('.next', { recursive: true, force: true }); } catch {}\""
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@hookform/resolvers": "^5.2.1",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
@@ -47,8 +46,6 @@
     "typescript": "5.9.3"
   },
   "allowScripts": {
-    "@google/genai": true,
-    "@google/genai@2.31.0": true,
     "@tailwindcss/oxide": true,
     "@tailwindcss/oxide@4.1.11": true,
     "protobufjs": true,

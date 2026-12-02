@@ -36,6 +36,7 @@ import {
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
+import TurnstileWidget from '@/components/TurnstileWidget';
 import { submitBooking } from './actions';
 import {
   normalizeAndValidateEgyptianPhone,
@@ -150,6 +151,9 @@ function NewAppointmentForm() {
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null);
+  // Turnstile bot-protection token. Stays '' until the widget exists
+  // (NEXT_PUBLIC_TURNSTILE_SITE_KEY configured) — see TurnstileWidget.
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [generatingImage, setGeneratingImage] = useState(false);
   const [bookingToday, setBookingToday] = useState(getTodayCairoDateString());
 
@@ -445,6 +449,7 @@ function NewAppointmentForm() {
         appointmentDate: values.appointmentDate,
         appointmentTime: '09:00',
         notes: values.notes,
+        turnstileToken: turnstileToken || undefined,
       });
 
       if (!result.success || !result.appointment) {
@@ -1129,6 +1134,12 @@ function NewAppointmentForm() {
                     الخدمة المختارة «{activeService.name}» حضور مباشر فقط، ولا يمكن إصدار تذكرة حجز إلكترونية لها. يرجى التوجه إلى الاستقبال أو مدير النظام.
                   </div>
                 )}
+                {/* Turnstile bot protection — staged: renders nothing until
+                    NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured in Vercel. */}
+                <TurnstileWidget
+                  onToken={setTurnstileToken}
+                  onExpire={() => setTurnstileToken('')}
+                />
                 <button
                   type="submit"
                   disabled={submitting || Boolean(activeService?.isWalkInOnly)}
