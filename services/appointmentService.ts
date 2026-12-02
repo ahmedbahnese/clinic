@@ -1,4 +1,4 @@
-import type { Clinic, ClinicService, ClinicScheduleException, Appointment, AppointmentSlot, AppointmentStatus, CreateAppointmentInput, AuditLogItem, StaffUser, CancellationRequest } from '../types/index.ts';
+import type { Clinic, ClinicService, ClinicServiceException, ClinicScheduleException, Appointment, AppointmentSlot, AppointmentStatus, CreateAppointmentInput, AuditLogItem, StaffUser, CancellationRequest } from '../types/index.ts';
 import { normalizeAndValidateEgyptianPhone, validatePatientName, generateReferenceNumber, canTransitionStatus, formatLocalDate, getTodayCairoDateString, validateGuardianNationalId, maskPatientName, normalizePatientName, validateDateOfBirth, BOOKING_START_DATE } from '../lib/rules.ts';
 import { generateBookingCode, hashBookingCode } from '../lib/trackingAccess.ts';
 import { formatClinicBookingStartDate, getLatestClinicBookingDate, isBeforeClinicBookingStartDate, isExtendedBookingService } from '../lib/clinicBooking.ts';
@@ -8,6 +8,37 @@ import type { Database } from '../types/database.types.ts';
 
 const isValidUuid = (id?: string | null): boolean =>
   typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+function normalizeServiceExceptions(serviceId: string, values: unknown): ClinicServiceException[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  return values
+    .map((value: any) => ({
+      id: typeof value?.id === 'string' ? value.id : undefined,
+      serviceId,
+      exceptionDate: typeof value?.exceptionDate === 'string' ? value.exceptionDate : String(value?.date || ''),
+      exceptionCapacity: value?.exceptionCapacity === '' || value?.exceptionCapacity === null || value?.exceptionCapacity === undefined
+        ? undefined
+        : Number(value.exceptionCapacity),
+    }))
+    .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value.exceptionDate) && !seen.has(value.exceptionDate) && (seen.add(value.exceptionDate), true))
+    .map((value) => ({ ...value, exceptionCapacity: Number.isFinite(value.exceptionCapacity) && (value.exceptionCapacity as number) > 0 ? value.exceptionCapacity : undefined }));
+}
+
+async function replaceServiceExceptions(serviceId: string, exceptions: ClinicServiceException[]): Promise<void> {
+  const admin = createAdminClient() as any;
+  const { error: deleteError } = await admin.from('clinic_service_exceptions').delete().eq('service_id', serviceId);
+  if (deleteError) throw deleteError;
+  if (exceptions.length === 0) return;
+  const { error: insertError } = await admin.from('clinic_service_exceptions').insert(
+    exceptions.map((exception) => ({
+      service_id: serviceId,
+      exception_date: exception.exceptionDate,
+      exception_capacity: exception.exceptionCapacity ?? null,
+    }))
+  );
+  if (insertError) throw insertError;
+}
 
 // Pre-defined pediatric outpatient clinics from BSCH
 // Note: Marked as isHospitalConfirmed = false until verified by hospital administration
@@ -225,6 +256,17 @@ class AppointmentServiceStore {
         if (error) {
           throw new Error(error.message || 'clinic_services query failed');
         }
+        const serviceIds = (data || []).map((row: any) => row.id);
+        let exceptionRows: any[] = [];
+        if (serviceIds.length > 0) {
+          const exceptionResult = await (supabase as any)
+            .from('clinic_service_exceptions')
+            .select('id,service_id,exception_date,exception_capacity')
+            .in('service_id', serviceIds)
+            .order('exception_date', { ascending: true });
+          if (exceptionResult.error) throw new Error(exceptionResult.error.message || 'clinic_service_exceptions query failed');
+          exceptionRows = exceptionResult.data || [];
+        }
         return (data || []).map((s: any) => ({
           id: s.id,
           clinicId: s.clinic_id,
@@ -235,6 +277,17 @@ class AppointmentServiceStore {
           exceptionDate: s.exception_date || undefined,
           exceptionCapacity: s.exception_capacity !== null && s.exception_capacity !== undefined ? Number(s.exception_capacity) : undefined,
           exceptionOnly: Boolean(s.exception_only),
+          exceptions: [
+            ...exceptionRows.filter((row) => row.service_id === s.id).map((row) => ({
+              id: row.id,
+              serviceId: row.service_id,
+              exceptionDate: row.exception_date,
+              exceptionCapacity: row.exception_capacity !== null && row.exception_capacity !== undefined ? Number(row.exception_capacity) : undefined,
+            })),
+            ...(s.exception_date && !exceptionRows.some((row) => row.service_id === s.id && row.exception_date === s.exception_date)
+              ? [{ serviceId: s.id, exceptionDate: s.exception_date, exceptionCapacity: s.exception_capacity !== null && s.exception_capacity !== undefined ? Number(s.exception_capacity) : undefined }]
+              : []),
+          ],
           isWalkInOnly: Boolean(s.is_walk_in_only),
           isActive: s.is_active,
           displayOrder: s.display_order,
@@ -286,6 +339,7 @@ class AppointmentServiceStore {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+    newService.exceptions = normalizeServiceExceptions(newService.id, (input as any).exceptions);
 
     if (isSupabaseConfigured()) {
       try {
@@ -306,6 +360,12 @@ class AppointmentServiceStore {
         });
         if (error) {
           return { success: false, error: 'تعذر حفظ الخدمة في قاعدة البيانات.' };
+        }
+        try {
+          await replaceServiceExceptions(newService.id, newService.exceptions || []);
+        } catch (exceptionError) {
+          console.error('Supabase create service exceptions error:', exceptionError);
+          return { success: false, error: 'تم حفظ الخدمة لكن تعذر حفظ أيام الاستثناء.' };
         }
       } catch {
         return { success: false, error: 'خطأ اتصال بقاعدة البيانات' };
@@ -355,6 +415,14 @@ class AppointmentServiceStore {
         if (error) {
           return { success: false, error: 'تعذر تعديل الخدمة في قاعدة البيانات.' };
         }
+        if ((updates as any).exceptions !== undefined) {
+          try {
+            await replaceServiceExceptions(serviceId, normalizeServiceExceptions(serviceId, (updates as any).exceptions));
+          } catch (exceptionError) {
+            console.error('Supabase update service exceptions error:', exceptionError);
+            return { success: false, error: 'تم تعديل الخدمة لكن تعذر حفظ أيام الاستثناء.' };
+          }
+        }
       } catch {
         return { success: false, error: 'خطأ اتصال بقاعدة البيانات' };
       }
@@ -372,6 +440,9 @@ class AppointmentServiceStore {
     if (updates.isActive !== undefined) service.isActive = updates.isActive;
     if (updates.isWalkInOnly !== undefined) service.isWalkInOnly = updates.isWalkInOnly;
     if (updates.displayOrder !== undefined) service.displayOrder = updates.displayOrder;
+    if ((updates as any).exceptions !== undefined) {
+      service.exceptions = normalizeServiceExceptions(serviceId, (updates as any).exceptions);
+    }
     service.updatedAt = new Date().toISOString();
 
     return { success: true, service };
@@ -1102,7 +1173,10 @@ class AppointmentServiceStore {
       maxHorizonDate.setUTCDate(maxHorizonDate.getUTCDate() + bookingHorizonDays);
       maxHorizonString = maxHorizonDate.toISOString().split('T')[0];
     }
-    const isServiceExceptionDate = matchedService?.exceptionDate === input.appointmentDate;
+    const isServiceExceptionDate = Boolean(
+      matchedService?.exceptions?.some((exception) => exception.exceptionDate === input.appointmentDate)
+      || matchedService?.exceptionDate === input.appointmentDate
+    );
     if (weeklyClosed && !isServiceExceptionDate) {
       return {
         success: false,
@@ -1142,9 +1216,10 @@ class AppointmentServiceStore {
     }
 
     // Check per-service capacity if defined
-    const serviceDailyCapacity = matchedService?.exceptionDate === input.appointmentDate
-      ? matchedService.exceptionCapacity
-      : matchedService?.maxDailyCapacity;
+    const matchedException = matchedService?.exceptions?.find((exception) => exception.exceptionDate === input.appointmentDate);
+    const serviceDailyCapacity = matchedException?.exceptionCapacity
+      ?? (matchedService?.exceptionDate === input.appointmentDate ? matchedService.exceptionCapacity : undefined)
+      ?? matchedService?.maxDailyCapacity;
     if (serviceDailyCapacity) {
       let currentServiceBooked = 0;
       if (isSupabaseConfigured()) {

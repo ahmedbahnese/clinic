@@ -258,6 +258,7 @@ export default function StaffDashboardPage() {
   const [newServiceInstructions, setNewServiceInstructions] = useState('');
   const [newServiceWalkInOnly, setNewServiceWalkInOnly] = useState(false);
   const [newServiceExceptionDate, setNewServiceExceptionDate] = useState('');
+  const [newServiceExceptionDates, setNewServiceExceptionDates] = useState('');
   const [newServiceExceptionCapacity, setNewServiceExceptionCapacity] = useState(20);
   const [newServiceExceptionOnly, setNewServiceExceptionOnly] = useState(false);
   const [addingServiceLoading, setAddingServiceLoading] = useState(false);
@@ -955,6 +956,7 @@ export default function StaffDashboardPage() {
           isWalkInOnly: newServiceWalkInOnly,
           exceptionDate: newServiceExceptionDate || undefined,
           exceptionCapacity: newServiceExceptionDate ? Number(newServiceExceptionCapacity) || 1 : undefined,
+          exceptions: newServiceExceptionDates.split(/\n|،|,/).map((date) => date.trim()).filter(Boolean).map((exceptionDate) => ({ exceptionDate, exceptionCapacity: Number(newServiceExceptionCapacity) || 1 })),
           exceptionOnly: newServiceExceptionOnly,
           isActive: true,
         }),
@@ -968,6 +970,7 @@ export default function StaffDashboardPage() {
         setNewServiceInstructions('');
         setNewServiceWalkInOnly(false);
         setNewServiceExceptionDate('');
+        setNewServiceExceptionDates('');
         setNewServiceExceptionCapacity(20);
         setNewServiceExceptionOnly(false);
         alert('تمت إضافة الخدمة للعيادة بنجاح');
@@ -1020,6 +1023,7 @@ export default function StaffDashboardPage() {
     setNewServiceInstructions(service.instructions || '');
     setNewServiceWalkInOnly(Boolean(service.isWalkInOnly));
     setNewServiceExceptionDate(service.exceptionDate || '');
+    setNewServiceExceptionDates((service.exceptions || []).map((exception) => exception.exceptionDate).join('\n') || service.exceptionDate || '');
     setNewServiceExceptionCapacity(service.exceptionCapacity ?? service.maxDailyCapacity ?? 20);
     setNewServiceExceptionOnly(Boolean(service.exceptionOnly));
   }
@@ -1033,6 +1037,7 @@ export default function StaffDashboardPage() {
     setNewServiceInstructions('');
     setNewServiceWalkInOnly(false);
     setNewServiceExceptionDate('');
+    setNewServiceExceptionDates('');
     setNewServiceExceptionCapacity(20);
     setNewServiceExceptionOnly(false);
   }
@@ -1063,6 +1068,7 @@ export default function StaffDashboardPage() {
           isWalkInOnly: newServiceWalkInOnly,
           exceptionDate: newServiceExceptionDate || undefined,
           exceptionCapacity: newServiceExceptionDate ? Number(newServiceExceptionCapacity) || 1 : undefined,
+          exceptions: newServiceExceptionDates.split(/\n|،|,/).map((date) => date.trim()).filter(Boolean).map((exceptionDate) => ({ exceptionDate, exceptionCapacity: Number(newServiceExceptionCapacity) || 1 })),
           exceptionOnly: newServiceExceptionOnly,
           isActive: true,
         }),
@@ -3935,11 +3941,11 @@ export default function StaffDashboardPage() {
                                 سعة: {service.maxDailyCapacity} مريض/يوم
                               </span>
                             )}
-                            {service.exceptionDate && (
+                            {(service.exceptions?.length || service.exceptionDate) ? (
                               <span className="px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 text-3xs font-bold">
-                                استثناء {service.exceptionDate}: {service.exceptionCapacity || service.maxDailyCapacity || 0} مريض
+                                الاستثناءات: {(service.exceptions?.length ? service.exceptions : [{ exceptionDate: service.exceptionDate, exceptionCapacity: service.exceptionCapacity }]).map((exception) => `${exception.exceptionDate}: ${exception.exceptionCapacity || service.maxDailyCapacity || 0}`).join('، ')} مريض
                               </span>
-                            )}
+                            ) : null}
                           </div>
                           {service.instructions && (
                             <p className="text-3xs text-slate-500 line-clamp-1">{service.instructions}</p>
@@ -4058,14 +4064,34 @@ export default function StaffDashboardPage() {
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-sky-200 bg-sky-50/70 p-3">
                     <div>
-                      <label className="block text-3xs font-bold text-sky-900 mb-1">يوم الاستثناء لهذه الخدمة (اختياري)</label>
-                      <input
-                        type="date"
-                        value={newServiceExceptionDate}
-                        min={formatLocalDate()}
-                        onChange={(e) => setNewServiceExceptionDate(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg border border-sky-200 text-sm bg-white"
+                      <label className="block text-3xs font-bold text-sky-900 mb-1">أيام الاستثناء لهذه الخدمة (تاريخ في كل سطر)</label>
+                      <textarea
+                        rows={3}
+                        value={newServiceExceptionDates}
+                        onChange={(e) => {
+                          setNewServiceExceptionDates(e.target.value);
+                          setNewServiceExceptionDate(e.target.value.split(/\n|،|,/).map((date) => date.trim()).find(Boolean) || '');
+                        }}
+                        placeholder="2027-01-15\n2027-02-20"
+                        className="w-full px-2.5 py-2 rounded-lg border border-sky-200 text-sm bg-white font-mono"
                       />
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {newServiceExceptionDates.split(/\n|،|,/).map((date) => date.trim()).filter(Boolean).map((date) => (
+                          <button
+                            key={date}
+                            type="button"
+                            onClick={() => setNewServiceExceptionDates((current) => {
+                              const remaining = current.split(/\n|،|,/).map((item) => item.trim()).filter((item) => item && item !== date);
+                              setNewServiceExceptionDate(remaining[0] || '');
+                              return remaining.join('\n');
+                            })}
+                            className="px-2 py-0.5 rounded-md bg-white border border-sky-200 text-[10px] text-sky-800 hover:bg-red-50 hover:text-red-700"
+                            title="حذف يوم الاستثناء"
+                          >
+                            {date} ×
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div>
                       <label className="block text-3xs font-bold text-sky-900 mb-1">سعة الخدمة في يوم الاستثناء</label>

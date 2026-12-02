@@ -38,6 +38,14 @@ export interface ClinicService {
   displayOrder: number;
   createdAt?: string;
   updatedAt?: string;
+  exceptions?: ClinicServiceException[];
+}
+
+export interface ClinicServiceException {
+  id?: string;
+  serviceId: string;
+  exceptionDate: string;
+  exceptionCapacity?: number;
 }
 
 export interface ClinicScheduleException {
