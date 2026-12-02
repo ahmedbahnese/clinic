@@ -327,20 +327,32 @@ function NewAppointmentForm() {
         ? activeClinic.daysOfWeek
         : [0, 1, 2, 3, 4, 6];
 
-    const hasServiceException = Boolean(activeService?.exceptionDate);
+    const serviceExceptions = (activeService?.exceptions?.length
+      ? activeService.exceptions
+      : activeService?.exceptionDate
+        ? [{
+            serviceId: activeService.id,
+            exceptionDate: activeService.exceptionDate,
+            exceptionCapacity: activeService.exceptionCapacity,
+          }]
+        : []);
+    const hasServiceException = serviceExceptions.length > 0;
     const serviceExceptionOnly = Boolean(activeService?.exceptionOnly && hasServiceException);
     const earliestAllowedDate = activeClinic.bookingStartDate || BOOKING_START_DATE;
-    if (serviceExceptionOnly && activeService?.exceptionDate && activeService.exceptionDate >= earliestAllowedDate) {
-      const exceptionDateObj = new Date(`${activeService.exceptionDate}T12:00:00Z`);
-      const dayOfWeek = exceptionDateObj.getUTCDay();
-      const [, mm, dd] = activeService.exceptionDate.split('-');
-      dates.push({
-        dateStr: activeService.exceptionDate,
-        label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${activeService.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
-        dayOfWeekName: dayNames[dayOfWeek],
-        isException: true,
-        maxCapacity: activeService.exceptionCapacity ?? activeClinic.maxDailySlots,
-      });
+    if (serviceExceptionOnly) {
+      for (const serviceException of serviceExceptions) {
+        if (serviceException.exceptionDate < earliestAllowedDate) continue;
+        const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
+        const dayOfWeek = exceptionDateObj.getUTCDay();
+        const [, mm, dd] = serviceException.exceptionDate.split('-');
+        dates.push({
+          dateStr: serviceException.exceptionDate,
+          label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
+          dayOfWeekName: dayNames[dayOfWeek],
+          isException: true,
+          maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
+        });
+      }
       return dates;
     }
 
@@ -360,7 +372,7 @@ function NewAppointmentForm() {
         isOpen = allowedDays.includes(dayOfWeek);
       }
 
-      const serviceException = activeService?.exceptionDate === dateStr ? activeService : undefined;
+      const serviceException = serviceExceptions.find((exception) => exception.exceptionDate === dateStr);
       const dateAllowedByService = serviceExceptionOnly ? Boolean(serviceException) : (isOpen || Boolean(serviceException));
       if (dateAllowedByService) {
         const maxCapacity = serviceException?.exceptionCapacity ?? exception?.maxCapacity ?? activeClinic.maxDailySlots;
@@ -368,7 +380,7 @@ function NewAppointmentForm() {
           dateStr,
           label: `${dayNames[dayOfWeek]} (${dd}/${mm})${exception || serviceException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض`,
           dayOfWeekName: dayNames[dayOfWeek],
-          isException: Boolean(exception),
+          isException: Boolean(exception || serviceException),
           maxCapacity,
         });
       }
@@ -376,16 +388,17 @@ function NewAppointmentForm() {
 
     // Keep regular clinic dates, but append a distant service exception so it
     // is visible even when it falls outside the normal 30-day list.
-    if (activeService?.exceptionDate && activeService.exceptionDate >= earliestAllowedDate && !dates.some((d) => d.dateStr === activeService.exceptionDate)) {
-      const exceptionDateObj = new Date(`${activeService.exceptionDate}T12:00:00Z`);
+    for (const serviceException of serviceExceptions) {
+      if (serviceException.exceptionDate < earliestAllowedDate || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
+      const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
       const dayOfWeek = exceptionDateObj.getUTCDay();
-      const [, mm, dd] = activeService.exceptionDate.split('-');
+      const [, mm, dd] = serviceException.exceptionDate.split('-');
       dates.push({
-        dateStr: activeService.exceptionDate,
-        label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${activeService.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
+        dateStr: serviceException.exceptionDate,
+        label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
         dayOfWeekName: dayNames[dayOfWeek],
         isException: true,
-        maxCapacity: activeService.exceptionCapacity ?? activeClinic.maxDailySlots,
+        maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
       });
     }
 
