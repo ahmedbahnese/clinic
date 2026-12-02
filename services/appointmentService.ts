@@ -264,8 +264,14 @@ class AppointmentServiceStore {
             .select('id,service_id,exception_date,exception_capacity')
             .in('service_id', serviceIds)
             .order('exception_date', { ascending: true });
-          if (exceptionResult.error) throw new Error(exceptionResult.error.message || 'clinic_service_exceptions query failed');
-          exceptionRows = exceptionResult.data || [];
+          if (exceptionResult.error) {
+            // The exceptions migration may be deployed after the application code.
+            // Never hide the existing services when the optional table is not ready;
+            // legacy exception_* columns remain the compatibility fallback.
+            console.warn('Optional clinic_service_exceptions table unavailable; using legacy service exception fields:', exceptionResult.error.message);
+          } else {
+            exceptionRows = exceptionResult.data || [];
+          }
         }
         return (data || []).map((s: any) => ({
           id: s.id,
