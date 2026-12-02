@@ -5,6 +5,7 @@ import path from 'node:path';
 import { appointmentStore } from '../services/appointmentService.ts';
 import { AuthService } from '../services/authService.ts';
 import { verifyTurnstileToken } from './turnstile.ts';
+import { testAppointmentDate } from './testDates.ts';
 import { checkRateLimit } from './otp.ts';
 import type { StaffUser, Clinic } from '../types/index.ts';
 
@@ -14,7 +15,7 @@ test('Security 1: Anonymous tracking requires two-factor verification (Reference
     clinicId: 'dentistry',
     patientName: 'مريم محمود سالم السعيد',
     phoneNumber: '01011223344',
-    appointmentDate: '2026-11-15',
+    appointmentDate: testAppointmentDate('2026-11-15'),
     appointmentTime: '10:00',
   });
   assert.equal(newApt.success, true);
@@ -103,7 +104,7 @@ test('Security 4: Receptionist Privilege Boundaries - Cannot mark COMPLETED or a
     clinicId: 'gi',
     patientName: 'عمر إبراهيم حسن الشناوي',
     phoneNumber: '01511223344',
-    appointmentDate: '2026-11-17',
+    appointmentDate: testAppointmentDate('2026-11-17'),
     appointmentTime: '11:00',
   });
   assert.equal(aptResult.success, true);
@@ -126,7 +127,7 @@ test('Security 5: book_appointment_atomic data minimization', async () => {
     phoneNumber: '01211112233',
     patientAge: '3 سنوات',
     patientAddress: 'أبو حمص - دمسنا - البحيرة',
-    appointmentDate: '2026-11-18',
+    appointmentDate: testAppointmentDate('2026-11-18'),
     appointmentTime: '09:00',
   });
 
@@ -136,7 +137,7 @@ test('Security 5: book_appointment_atomic data minimization', async () => {
   // Minimum required safe fields
   assert.ok(apt.referenceNumber.startsWith('BSCH-'));
   assert.equal(apt.clinicName, 'عيادة التغذية');
-  assert.equal(apt.appointmentDate, '2026-11-18');
+  assert.equal(apt.appointmentDate, testAppointmentDate('2026-11-18'));
   assert.equal(apt.status, 'PENDING_REVIEW');
   assert.ok((apt.queueNumber || 0) > 0);
 });
@@ -144,7 +145,7 @@ test('Security 5: book_appointment_atomic data minimization', async () => {
 test('Security 6: Duplicate active reservation in same clinic on same date is blocked', async () => {
   const phone = '01122334455';
   const clinicId = 'echo';
-  const date = '2026-11-22';
+  const date = testAppointmentDate('2026-11-22');
 
   // First booking
   const first = await appointmentStore.createAppointment({
@@ -198,7 +199,7 @@ test('Security 7: Terminal status protection - Completed or cancelled appointmen
     clinicId: 'gi',
     patientName: 'فاطمة علي إبراهيم عمار',
     phoneNumber: '01099887766',
-    appointmentDate: '2026-11-24',
+    appointmentDate: testAppointmentDate('2026-11-24'),
   });
   const aptId = aptRes.appointment!.id;
   await appointmentStore.updateStatus(aptId, 'CONFIRMED', receptionist);
@@ -441,7 +442,7 @@ test('Security 12: Calendar exception precedence (Closure overrides weekly open,
   await appointmentStore.upsertClinicScheduleException(
     'echo',
     {
-      scheduleDate: '2026-11-23',
+      scheduleDate: testAppointmentDate('2026-11-23'),
       isClosed: true,
       closureReason: 'عطلة رسمية بمناسبة عيد قومي',
     },
@@ -452,7 +453,7 @@ test('Security 12: Calendar exception precedence (Closure overrides weekly open,
     clinicId: 'echo',
     patientName: 'مروان عادل حسن',
     phoneNumber: '01011113333',
-    appointmentDate: '2026-11-23',
+    appointmentDate: testAppointmentDate('2026-11-23'),
   });
   assert.equal(closedBooking.success, false, 'Booking must be rejected on exception closure date');
   assert.match(closedBooking.error || '', /عطلة رسمية/);
@@ -461,7 +462,7 @@ test('Security 12: Calendar exception precedence (Closure overrides weekly open,
   await appointmentStore.upsertClinicScheduleException(
     'echo',
     {
-      scheduleDate: '2026-11-27',
+      scheduleDate: testAppointmentDate('2026-11-27'),
       isClosed: false,
       maxCapacity: 10,
     },
@@ -472,7 +473,7 @@ test('Security 12: Calendar exception precedence (Closure overrides weekly open,
     clinicId: 'echo',
     patientName: 'عصام أحمد حسن',
     phoneNumber: '01011114444',
-    appointmentDate: '2026-11-27',
+    appointmentDate: testAppointmentDate('2026-11-27'),
   });
   assert.equal(openBooking.success, true, 'Booking must succeed when an exceptional open day is configured on a weekend');
 });
@@ -501,7 +502,7 @@ test('Security 13: Per-service daily capacity enforcement rejects bookings excee
   assert.ok(createdSvc.service);
   const serviceId = createdSvc.service.id;
 
-  const testDate = '2026-11-24'; // Tuesday (open)
+  const testDate = testAppointmentDate('2026-11-24'); // Tuesday (open)
 
   // First booking for this service -> succeeds
   const book1 = await appointmentStore.createAppointment({
@@ -554,7 +555,7 @@ test('Security 15: Booking without service_id succeeds cleanly and defaults serv
     clinicId: 'dentistry',
     patientName: 'أشرف كمال عبد الرازق',
     phoneNumber: '01055443322',
-    appointmentDate: '2026-11-23', // Monday
+    appointmentDate: testAppointmentDate('2026-11-23'), // Monday
   });
 
   assert.equal(res.success, true, 'Booking without serviceId must succeed');
@@ -576,7 +577,7 @@ test('Security 16: Walk-in appointment with staffUserId creates CONFIRMED initia
     clinicId: 'echo',
     patientName: 'عادل يوسف الشناوي',
     phoneNumber: '01277665544',
-    appointmentDate: '2026-11-24',
+    appointmentDate: testAppointmentDate('2026-11-24'),
     isWalkIn: true,
     staffUserId: receptionist.id,
   });
@@ -634,7 +635,7 @@ test('Security 19: Clinic transfer enforces schedule, active status, capacity, a
     clinicId: 'echo',
     patientName: 'كريم سامي رضوان',
     phoneNumber: '01099887766',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
   });
   assert.ok(createRes.success);
   const aptId = createRes.appointment!.id;
@@ -706,7 +707,7 @@ test('Security 21: Cancellation Authorization - Direct cancellation requires ver
     clinicId: 'dentistry',
     patientName: 'عمر خالد الدسوقي',
     phoneNumber: '01011223399',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '10:00',
   });
   assert.ok(apt.success);
@@ -869,7 +870,7 @@ test('Security 33: Phase 8.1 - Admin operations succeed across clinics without r
     clinicId: 'dentistry',
     patientName: 'أحمد سعيد جمال',
     phoneNumber: '01099887766',
-    appointmentDate: '2026-11-16',
+    appointmentDate: testAppointmentDate('2026-11-16'),
     appointmentTime: '10:00',
   });
   assert.equal(newApt.success, true);
@@ -902,7 +903,7 @@ test('Security 34: Phase 8.2 - Receptionist can confirm appointments (CONFIRMED)
     clinicId: 'dentistry',
     patientName: 'سارة خالد المحمود',
     phoneNumber: '01122334455',
-    appointmentDate: '2026-11-16',
+    appointmentDate: testAppointmentDate('2026-11-16'),
     appointmentTime: '10:30',
   });
   assert.equal(newApt.success, true);
@@ -927,7 +928,7 @@ test('Security 35: Phase 8.3 - Receptionist is strictly blocked from marking app
     clinicId: 'dentistry',
     patientName: 'كريم عادل الشافعي',
     phoneNumber: '01233445566',
-    appointmentDate: '2026-11-16',
+    appointmentDate: testAppointmentDate('2026-11-16'),
     appointmentTime: '11:00',
   });
   assert.equal(newApt.success, true);
@@ -976,7 +977,7 @@ test('Security 37: Phase 8.5 - Doctor can only access and update appointments in
     clinicId: 'echo',
     patientName: 'ياسين أحمد فؤاد',
     phoneNumber: '01044556677',
-    appointmentDate: '2026-11-16',
+    appointmentDate: testAppointmentDate('2026-11-16'),
     appointmentTime: '11:30',
   });
   assert.equal(newApt.success, true);
@@ -1003,7 +1004,7 @@ test('Security 38: Phase 8.6 - Doctor cannot access or update appointments in ot
     clinicId: 'dentistry',
     patientName: 'هدى مصطفى كامل',
     phoneNumber: '01511223344',
-    appointmentDate: '2026-11-16',
+    appointmentDate: testAppointmentDate('2026-11-16'),
     appointmentTime: '12:00',
   });
   assert.equal(dentistryApt.success, true);
@@ -1028,7 +1029,7 @@ test('Security 39: Phase 8.7 - Unassigned Doctor (null clinicId) is denied acces
     clinicId: 'dentistry',
     patientName: 'طارق زياد النجار',
     phoneNumber: '01077889900',
-    appointmentDate: '2026-11-17',
+    appointmentDate: testAppointmentDate('2026-11-17'),
     appointmentTime: '12:30',
   });
   assert.equal(newApt.success, true);
@@ -1056,7 +1057,7 @@ test('Security 40: Phase 8.8 - Terminal states (COMPLETED, CANCELLED) cannot be 
     clinicId: 'gi',
     patientName: 'مروان هيثم وجدي',
     phoneNumber: '01199887766',
-    appointmentDate: '2026-11-17',
+    appointmentDate: testAppointmentDate('2026-11-17'),
     appointmentTime: '13:00',
   });
   assert.equal(newApt.success, true);
@@ -1161,7 +1162,7 @@ test('Security 47: Cancellation Request - Submitting cancellation request does N
     clinicId: 'dentistry',
     patientName: 'مروان سعيد عبد الرحمن',
     phoneNumber: '01033445566',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '09:30',
   });
   assert.equal(newApt.success, true);
@@ -1189,7 +1190,7 @@ test('Security 48: Cancellation Request - Duplicate pending request for the same
     clinicId: 'dentistry',
     patientName: 'فاطمة محمود النجار',
     phoneNumber: '01155667788',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '10:00',
   });
   assert.equal(newApt.success, true);
@@ -1218,7 +1219,7 @@ test('Security 49: Cancellation Request - Patient / anonymous direct cancellatio
     clinicId: 'dentistry',
     patientName: 'سليمان داود السعدي',
     phoneNumber: '01244556677',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '10:30',
   });
   assert.equal(newApt.success, true);
@@ -1241,7 +1242,7 @@ test('Security 50: Cancellation Review - Unauthorized staff (different clinic) i
     clinicId: 'nutrition',
     patientName: 'يوسف رامي الشربيني',
     phoneNumber: '01511223388',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '11:00',
   });
   assert.equal(newApt.success, true);
@@ -1280,7 +1281,7 @@ test('Security 51: Cancellation Review - Authorized staff approval cancels appoi
     clinicId: 'nutrition',
     patientName: 'جنا عماد التلاوي',
     phoneNumber: '01066778899',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '11:30',
   });
   assert.equal(newApt.success, true);
@@ -1329,7 +1330,7 @@ test('Security 52: Cancellation Review - Staff rejection keeps appointment activ
     clinicId: 'nutrition',
     patientName: 'علي كمال البغدادي',
     phoneNumber: '01088990011',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '12:00',
   });
   assert.equal(newApt.success, true);
@@ -1387,7 +1388,7 @@ test('Security 53: Cancellation Request - Terminal state appointments (COMPLETED
     clinicId: 'nutrition',
     patientName: 'حسن إبراهيم الحكيم',
     phoneNumber: '01011224455',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '12:30',
   });
   assert.equal(apt1.success, true);
@@ -1408,7 +1409,7 @@ test('Security 53: Cancellation Request - Terminal state appointments (COMPLETED
     clinicId: 'nutrition',
     patientName: 'نور الدين مصطفى',
     phoneNumber: '01077881122',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '13:00',
   });
   assert.equal(apt2.success, true);
@@ -1488,7 +1489,7 @@ test('Security 57: Clinic Confinement - Receptionist without assigned clinic (nu
     clinicId: 'nutrition',
     patientName: 'سعيد عبد العال شرف',
     phoneNumber: '01011998877',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '11:00',
   });
   assert.equal(newApt.success, true);
@@ -1532,7 +1533,7 @@ test('Security 58: Clinic Confinement - Receptionist cannot review cancellation 
     clinicId: 'nutrition',
     patientName: 'مريم طارق البدري',
     phoneNumber: '01122336699',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '11:30',
   });
   assert.equal(newApt.success, true);
@@ -1572,7 +1573,7 @@ test('Security 59: Role Authorization - Doctor is strictly blocked from reviewin
     clinicId: 'nutrition',
     patientName: 'ياسر كمال المنشاوي',
     phoneNumber: '01222446688',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '12:00',
   });
   assert.equal(newApt.success, true);
@@ -1644,7 +1645,7 @@ test('Security 61: Transactional Atomicity - Failure of appointment cancellation
     clinicId: 'nutrition',
     patientName: 'صلاح الدين الأيوبي الصغير',
     phoneNumber: '01099887766',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '12:30',
   });
   assert.equal(newApt.success, true);
@@ -1710,7 +1711,7 @@ test('Security 62: Audit Trail - Approval of cancellation request is recorded in
     clinicId: 'nutrition',
     patientName: 'أنس جلال المرشدي',
     phoneNumber: '01022334455',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '13:00',
   });
   assert.equal(newApt.success, true);
@@ -1757,7 +1758,7 @@ test('Security 63: Audit Trail & State Preservation - Rejection is recorded in a
     clinicId: 'nutrition',
     patientName: 'حمزة سامح الصاوي',
     phoneNumber: '01033446677',
-    appointmentDate: '2026-11-25',
+    appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '13:30',
   });
   assert.equal(newApt.success, true);

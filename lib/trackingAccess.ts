@@ -38,13 +38,20 @@ export function generateBookingCode(): string {
 
 /**
  * Keyed HMAC-SHA256 of the booking code.
+ *
+ * Fail-closed: no hardcoded fallback secret. OTP_HASH_SECRET (or
+ * SUPABASE_SERVICE_ROLE_KEY) must be configured — both are set in Vercel
+ * Production + Preview. A literal fallback previously lived in this public
+ * repo and would have let anyone forge valid booking-code hashes.
  */
 export function hashBookingCode(code: string): string {
   const clean = code.trim().toUpperCase().replace(/[^23456789A-Z]/g, '');
-  const secret =
-    process.env.OTP_HASH_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'bsch_booking_code_hmac_secret_2026';
+  const secret = process.env.OTP_HASH_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) {
+    throw new Error(
+      'Booking-code hashing is not configured: set OTP_HASH_SECRET (or SUPABASE_SERVICE_ROLE_KEY) in the environment.'
+    );
+  }
 
   return createHmac('sha256', secret).update(clean).digest('hex');
 }

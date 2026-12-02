@@ -71,13 +71,23 @@ export interface VerifyOtpResult {
 
 /**
  * Generate a keyed HMAC-SHA256 digest of the phone and OTP code using OTP_HASH_SECRET.
+ *
+ * Fail-closed: no hardcoded fallback secret. At least one of OTP_HASH_SECRET,
+ * SUPABASE_SECRET_KEY, or SUPABASE_SERVICE_ROLE_KEY must be configured
+ * (all are set in Vercel Production + Preview). Previously a literal fallback
+ * was embedded in this public repo, which would have let anyone compute
+ * valid OTP hashes if the environment were ever unconfigured.
  */
 export function hashOtp(phone: string, code: string): string {
   const secret =
     process.env.OTP_HASH_SECRET ||
     process.env.SUPABASE_SECRET_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'bsch_otp_hmac_secret_pediatric_hospital_2026';
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!secret) {
+    throw new Error(
+      'OTP hashing is not configured: set OTP_HASH_SECRET (or SUPABASE_SERVICE_ROLE_KEY) in the environment.'
+    );
+  }
 
   return createHmac('sha256', secret)
     .update(`${phone.trim()}:${code.trim()}`)

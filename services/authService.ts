@@ -252,7 +252,15 @@ export class AuthService {
         const parts = cleanToken.slice('bsch_staff_'.length).split('.');
         if (parts.length === 2) {
           const [payloadB64, sig] = parts;
-          const secret = process.env.STAFF_SESSION_SECRET || 'bsch_fallback_secret_key_2026';
+          // Fail-closed: no hardcoded fallback secret. STAFF_SESSION_SECRET
+          // is set in Vercel Production + Preview. The previous literal
+          // fallback was public, so anyone could forge a signed staff
+          // token; without the configured secret such tokens are rejected.
+          const secret = process.env.STAFF_SESSION_SECRET;
+          if (!secret) {
+            console.error('STAFF_SESSION_SECRET is not configured; bsch_staff_ tokens cannot be verified.');
+            return null;
+          }
           const expectedSig = crypto.createHmac('sha256', secret).update(payloadB64).digest('hex');
           if (sig.length === expectedSig.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
             const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));

@@ -2,7 +2,10 @@ import type { MetadataRoute } from 'next';
 import { cmsService } from '@/services/cmsService';
 import { getPwaIconUrl, getPwaName, DEFAULT_PWA_SHORT_NAME } from '@/lib/appIdentity';
 
-export const dynamic = 'force-dynamic';
+// NOTE: no `dynamic = 'force-dynamic'` here on purpose. The manifest is
+// cached for 60s via `revalidate` below; forcing dynamic made every
+// manifest request hit the CMS/DB (TTFB ~1.6s, always MISS) for content
+// that only changes when an admin edits the PWA name/icon.
 export const revalidate = 60;
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {

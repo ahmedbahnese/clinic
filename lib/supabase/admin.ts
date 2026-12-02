@@ -144,10 +144,20 @@ export async function getSystemSupabaseClient(): Promise<{ client: any; userId: 
   }
 
   try {
+    // Fail-closed: no hardcoded fallback password. STAFF_DEFAULT_PASSWORD is
+    // set in Vercel Production + Preview. The previous literal fallback was
+    // public in this repo; without the configured password, the system
+    // sign-in is skipped and callers see authenticated: false (the service-
+    // role client above is the primary path in production anyway).
+    const staffDefaultPassword = process.env.STAFF_DEFAULT_PASSWORD;
+    if (!staffDefaultPassword) {
+      console.error('STAFF_DEFAULT_PASSWORD is not configured; skipping system-account sign-in.');
+      return { client: createClient<Database>(supabaseUrl, supabaseAnonKey), userId: null, authenticated: false };
+    }
     const baseClient = createClient<Database>(supabaseUrl, supabaseAnonKey);
     const { data, error } = await baseClient.auth.signInWithPassword({
       email: 'admin@hospital.internal',
-      password: process.env.STAFF_DEFAULT_PASSWORD || 'admin2026',
+      password: staffDefaultPassword,
     });
 
     if (!error && data?.session?.access_token) {

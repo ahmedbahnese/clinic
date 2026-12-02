@@ -15,6 +15,7 @@ import {
   validateDateOfBirth,
   MAX_PATIENT_AGE_YEARS,
 } from './rules.ts';
+import { testAppointmentDate } from './testDates.ts';
 
 test('normalizeAndValidateEgyptianPhone validates standard 11-digit mobile numbers', () => {
   const result1 = normalizeAndValidateEgyptianPhone('01012345678');
@@ -262,15 +263,21 @@ test('Invariant C1: Clinic Services are dynamically isolated and dependent on th
 test('Invariant D1: Tracking query filters past bookings, cancelled bookings, and NEVER returns guardian national ID', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const { getTodayCairoDateString } = await import('./rules.ts');
+  const { nextBookableWeekday } = await import('./testDates.ts');
 
   const testPhone = '01099998888';
   const todayCairo = getTodayCairoDateString();
+  // Bookings cannot be made before the intentional launch (BOOKING_START_DATE
+  // 2026-12-14), so "today" is not bookable yet: use the next date with
+  // today's weekday on/after the launch instead. The tracking invariants
+  // below (date >= today, active, PII minimized) still hold for it.
+  const bookingDate = nextBookableWeekday(new Date(`${todayCairo}T00:00:00Z`).getUTCDay());
 
-  // Ensure clinic is open on todayCairo via calendar exception if it falls on a weekend
+  // Ensure clinic is open on bookingDate via calendar exception if it falls on a weekend
   await appointmentStore.upsertClinicScheduleException(
     'dentistry',
     {
-      scheduleDate: todayCairo,
+      scheduleDate: bookingDate,
       isClosed: false,
       maxCapacity: 30,
     },
@@ -283,7 +290,7 @@ test('Invariant D1: Tracking query filters past bookings, cancelled bookings, an
     }
   );
 
-  // Create an appointment for today with national ID provided
+  // Create an appointment for the bookable date with national ID provided
   const createRes = await appointmentStore.createAppointment({
     clinicId: 'dentistry',
     patientName: 'كريم أحمد محمد إبراهيم',
@@ -291,7 +298,7 @@ test('Invariant D1: Tracking query filters past bookings, cancelled bookings, an
     patientAge: '5 سنوات',
     patientAddress: 'أبو حمص',
     guardianNationalId: '29801011801234',
-    appointmentDate: todayCairo,
+    appointmentDate: bookingDate,
   });
 
   assert.equal(createRes.success, true);
@@ -344,7 +351,7 @@ test('maskPatientName redacts patronymic words while preserving first name for g
 test('Sibling bookings: Same guardian phone can book different children on the same date and clinic', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const siblingPhone = '01599887766';
-  const testDate = '2026-11-23'; // Monday (open)
+  const testDate = testAppointmentDate('2026-11-23'); // Monday (open)
 
   // First child
   const child1 = await appointmentStore.createAppointment({
@@ -485,7 +492,7 @@ test('validateDateOfBirth enforces required, plausible, non-future, and pediatri
 test('Cross-clinic duplicate booking for same phone + child + day is blocked in mock store', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const phone = '01066554433';
-  const date = '2026-11-24'; // Tuesday (open)
+  const date = testAppointmentDate('2026-11-24'); // Tuesday (open)
 
   // First booking in dentistry
   const first = await appointmentStore.createAppointment({
@@ -528,7 +535,7 @@ test('Cross-clinic duplicate booking for same phone + child + day is blocked in 
 test('DOB duplicate rule: same phone + same DOB + day blocked across clinics; distinct DOB allowed', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const phone = '01055443322';
-  const date = '2026-11-25'; // Wednesday (open)
+  const date = testAppointmentDate('2026-11-25'); // Wednesday (open)
   const dob = '2024-03-10';
 
   // First child with a DOB

@@ -4,5 +4,6 @@
       "path": "/api/cron/retention",
       "schedule": "15 3 * * *"
     }
-  ]
+  ],
+  "regions": ["fra1"]
 }
