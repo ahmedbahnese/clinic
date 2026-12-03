@@ -64,13 +64,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Turnstile Verification (Only when token provided and secret configured)
-    if (turnstileToken && process.env.TURNSTILE_SECRET_KEY) {
-      const turnstileRes = await verifyTurnstileToken(turnstileToken, clientIp);
+    // 4. Turnstile Verification — required whenever the widget is live
+    // (NEXT_PUBLIC_TURNSTILE_SITE_KEY configured). Omitting the token must
+    // NOT bypass verification: verifyTurnstileToken fails closed in
+    // production when the token is missing or the secret is unconfigured.
+    // With no site key, the cancel modal renders no widget and this block
+    // is skipped (staged behaviour). Token action must be 'cancel-request'.
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
+      const turnstileRes = await verifyTurnstileToken(turnstileToken, clientIp, { action: 'cancel-request' });
       if (!turnstileRes.success) {
         return NextResponse.json(
           { error: turnstileRes.error || 'فشل التحقق الأمني من الرمز، يرجى المحاولة مرة أخرى.' },
-          { status: 400 }
+          { status: 403 }
         );
       }
     }

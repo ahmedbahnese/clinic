@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 
 declare global {
   interface Window {
     turnstile?: {
       render: (container: HTMLElement, options: Record<string, unknown>) => string;
+      reset: (widgetId: string) => void;
       remove: (widgetId: string) => void;
     };
   }
@@ -13,21 +14,115 @@ declare global {
 
 const SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
+export interface TurnstileWidgetHandle {
+  /** Force a fresh challenge (tokens are single-use: call after a
+   * submission attempt so a retry gets a new token). */
+  reset: () => void;
+}
+
 /**
- * Cloudflare Turnstile widget (Managed challenge) for the booking form.
+ * Cloudflare Turnstile widget (Managed challenge).
  *
- * STAGED — inert until the widget exists. The component renders nothing
- * when NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured, so no token is
- * ever produced and server-side verification stays off: booking keeps
- * working exactly as today. Once the Turnstile widget is created in
- * Cloudflare (free, by the domain owner) and BOTH keys are set in Vercel
+ * Renders nothing when NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured, so
+ * no token is ever produced and server-side verification stays off: booking
+ * keeps working exactly as today. Once BOTH keys are set in Vercel
  * (NEXT_PUBLIC_TURNSTILE_SITE_KEY + TURNSTILE_SECRET_KEY), the widget
- * renders here and submitBooking verifies the token server-side.
+ * renders here and the server verifies the token (see lib/turnstile.ts).
+ *
+ * `action` is the stable per-surface action sent with the token
+ * ('booking' | 'track' | 'cancel-request'); the server requires the
+ * returned action to match, so a token from one surface cannot be reused
+ * on another.
  *
  * No npm dependency: the official Cloudflare script is loaded lazily and
  * only when a site key is configured, so there is no bundle or bandwidth
  * cost at all until the keys exist.
  */
+const TurnstileWidget = forwardRef<
+  TurnstileWidgetHandle,
+  {
+    onToken: (token: string) => void;
+    onExpire?: () => void;
+    /** Stable action for this surface (validated server-side). */
+    action?: string;
+  }
+>(function TurnstileWidget({ onToken, onExpire, action }, ref) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const widgetIdRef = useRef<string | null>(null);
+  const callbacksRef = useRef({ onToken, onExpire });
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    callbacksRef.current = { onToken, onExpire };
+  }, [onToken, onExpire]);
+
+  useImperativeHandle(ref, () => ({
+    reset: () => {
+      if (widgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.reset(widgetIdRef.current);
+        } catch {
+          // Ignore reset errors (e.g. widget already removed).
+        }
+      }
+    },
+  }));
+
+  useEffect(() => {
+    if (!SITE_KEY || !containerRef.current) return;
+    let cancelled = false;
+    loadTurnstileScript()
+      .then(() => {
+        if (cancelled || !containerRef.current || !window.turnstile) return;
+        widgetIdRef.current = window.turnstile.render(containerRef.current, {
+          sitekey: SITE_KEY,
+          ...(action ? { action } : {}),
+          callback: (token: string) => callbacksRef.current.onToken(token),
+          'expired-callback': () => callbacksRef.current.onExpire?.(),
+          'error-callback': () => callbacksRef.current.onExpire?.(),
+        });
+      })
+      .catch((err) => {
+        // Widget failed to load (e.g. script blocked): show it, do not
+        // silently continue — the server requires a token once the site
+        // key is configured, so a retry without a challenge would fail.
+        console.warn('Turnstile failed to load; continuing without bot verification:', err);
+        if (!cancelled) setLoadFailed(true);
+      });
+    return () => {
+      cancelled = true;
+      if (widgetIdRef.current && window.turnstile) {
+        try {
+          window.turnstile.remove(widgetIdRef.current);
+        } catch {
+          // Ignore cleanup errors on unmount.
+        }
+        widgetIdRef.current = null;
+      }
+    };
+    // Render once: the widget owns its own DOM after render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // No site key configured yet: render nothing (see header comment).
+  if (!SITE_KEY) return null;
+
+  return (
+    <div className="flex flex-col items-center gap-2">
+      <div ref={containerRef} />
+      {loadFailed ? (
+        <p className="text-[11px] text-red-600 text-center">
+          تعذّر تحميل التحقق الأمني — يرجى تحديث الصفحة وإعادة المحاولة
+        </p>
+      ) : (
+        <p className="text-[11px] text-slate-400 text-center">
+          تحقق أمني لمكافحة الروبوتات لحماية الحجوزات
+        </p>
+      )}
+    </div>
+  );
+});
+
 function loadTurnstileScript(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
@@ -52,65 +147,4 @@ function loadTurnstileScript(): Promise<void> {
   });
 }
 
-export default function TurnstileWidget({
-  onToken,
-  onExpire,
-}: {
-  onToken: (token: string) => void;
-  onExpire?: () => void;
-}) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const widgetIdRef = useRef<string | null>(null);
-  const callbacksRef = useRef({ onToken, onExpire });
-
-  useEffect(() => {
-    callbacksRef.current = { onToken, onExpire };
-  }, [onToken, onExpire]);
-
-  useEffect(() => {
-    if (!SITE_KEY || !containerRef.current) return;
-    let cancelled = false;
-    loadTurnstileScript()
-      .then(() => {
-        if (cancelled || !containerRef.current || !window.turnstile) return;
-        widgetIdRef.current = window.turnstile.render(containerRef.current, {
-          sitekey: SITE_KEY,
-          callback: (token: string) => callbacksRef.current.onToken(token),
-          'expired-callback': () => callbacksRef.current.onExpire?.(),
-          'error-callback': () => callbacksRef.current.onExpire?.(),
-        });
-      })
-      .catch((err) => {
-        // Widget failed to load (e.g. script blocked): do not block booking.
-        // Server-side verification only runs when a token is actually sent,
-        // so the form still submits — this is the staged behaviour until
-        // Turnstile is fully enabled.
-        console.warn('Turnstile failed to load; continuing without bot verification:', err);
-      });
-    return () => {
-      cancelled = true;
-      if (widgetIdRef.current && window.turnstile) {
-        try {
-          window.turnstile.remove(widgetIdRef.current);
-        } catch {
-          // Ignore cleanup errors on unmount.
-        }
-        widgetIdRef.current = null;
-      }
-    };
-    // Render once: the widget owns its own DOM after render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // No site key configured yet: render nothing (see header comment).
-  if (!SITE_KEY) return null;
-
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <div ref={containerRef} />
-      <p className="text-[11px] text-slate-400 text-center">
-        تحقق أمني لمكافحة الروبوتات لحماية الحجوزات
-      </p>
-    </div>
-  );
-}
+export default TurnstileWidget;
