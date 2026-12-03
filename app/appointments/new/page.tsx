@@ -322,7 +322,7 @@ function NewAppointmentForm() {
       bookingToday,
       BOOKING_START_DATE,
       activeClinic.bookingStartDate,
-      hasExtendedBooking ? 180 : 30
+      180
     );
     const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 
@@ -360,7 +360,8 @@ function NewAppointmentForm() {
       return dates;
     }
 
-    // Respect the existing 30-day limit while applying a clinic-specific first date.
+    // Apply the clinic-specific first date; the list shows the unified
+    // 180-day window for every bookable service (old 30-day cap removed).
     for (const dateStr of candidateDates) {
       if (!hasExtendedBooking && dates.length >= 14) break;
       const d = new Date(`${dateStr}T12:00:00`);
@@ -391,7 +392,7 @@ function NewAppointmentForm() {
     }
 
     // Keep regular clinic dates, but append a distant service exception so it
-    // is visible even when it falls outside the normal 30-day list.
+    // is visible even when it falls outside the normal 180-day list.
     for (const serviceException of serviceExceptions) {
       if (serviceException.exceptionDate < earliestAllowedDate || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
       const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
@@ -1057,7 +1058,7 @@ function NewAppointmentForm() {
                       <Calendar className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     </div>
 
-                    {isExtendedBookingService(activeClinic?.id, activeService?.id, activeService?.isWalkInOnly) && (
+                    {activeService && !activeService.isWalkInOnly && (
                       <p className="text-[10.5px] text-[#124E4A] font-semibold mt-2">
                         تظهر دائمًا المواعيد المتاحة خلال الستة أشهر القادمة، وتتجدد القائمة تلقائيًا مع مرور الأيام.
                       </p>
