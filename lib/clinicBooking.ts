@@ -13,14 +13,16 @@ function latestDate(...dates: string[]): string {
 /**
  * Returns the date range shown by the booking form.
  * Clinics without a clinic-specific start date keep the existing fixed launch
- * window. Clinics with one use the regular rolling 30-day horizon, but never
+ * window. Clinics with one use the regular rolling 180-day horizon, but never
  * expose a day earlier than their configured first appointment date.
+ * (The old 30-day cap was removed 2026-12-03; the window is now 180 days
+ * for every bookable service, matching the six-months note in the form.)
  */
 export function getClinicBookingDateRange(
   today: string,
   platformStartDate: string,
   clinicStartDate?: string,
-  horizonDays = 30
+  horizonDays = 180
 ): string[] {
   if (!ISO_DATE_PATTERN.test(today) || !ISO_DATE_PATTERN.test(platformStartDate)) return [];
   if (clinicStartDate && !ISO_DATE_PATTERN.test(clinicStartDate)) return [];
@@ -38,7 +40,7 @@ export function getClinicBookingDateRange(
   return dates;
 }
 
-export function getLatestClinicBookingDate(today: string, horizonDays = 30): string {
+export function getLatestClinicBookingDate(today: string, horizonDays = 180): string {
   if (!ISO_DATE_PATTERN.test(today)) return '';
   return addCalendarDays(today, horizonDays);
 }

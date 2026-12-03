@@ -11,31 +11,40 @@ import {
 const PLATFORM_START = '2026-12-14';
 const AUDIOLOGY_START = '2027-02-11';
 
-test('Audiology returns no dates while its first date is outside the existing 30-day window', () => {
+test('Audiology returns no dates while its first date is outside the 180-day window', () => {
   assert.deepEqual(
-    getClinicBookingDateRange('2026-11-21', PLATFORM_START, AUDIOLOGY_START),
+    getClinicBookingDateRange('2026-08-01', PLATFORM_START, AUDIOLOGY_START),
     []
   );
 });
 
-test('Audiology first date appears when it enters the 30-day window', () => {
-  const dates = getClinicBookingDateRange('2027-01-12', PLATFORM_START, AUDIOLOGY_START);
+test('Audiology first date appears when it enters the 180-day window', () => {
+  const dates = getClinicBookingDateRange('2026-08-15', PLATFORM_START, AUDIOLOGY_START);
   assert.deepEqual(dates, ['2027-02-11']);
-  assert.equal(getLatestClinicBookingDate('2027-01-12'), dates.at(-1));
+  assert.equal(getLatestClinicBookingDate('2026-08-15'), dates.at(-1));
+});
+
+test('Audiology first date is bookable in advance from December (no creation-date gate)', () => {
+  // Ahmed 2026-12-03: the first appointment stays 2027-02-11, but booking
+  // for it opens now — the list must already contain it on 2026-12-03.
+  const dates = getClinicBookingDateRange('2026-12-03', PLATFORM_START, AUDIOLOGY_START);
+  assert.equal(dates[0], AUDIOLOGY_START);
+  assert.equal(dates.at(-1), '2027-06-01');
+  assert.equal(dates.length, 111);
 });
 
 test('Audiology window stays rolling and never exposes dates before the configured first date', () => {
   const dates = getClinicBookingDateRange('2027-01-13', PLATFORM_START, AUDIOLOGY_START);
   assert.equal(dates[0], AUDIOLOGY_START);
   assert.ok(dates.every((date) => date >= AUDIOLOGY_START));
-  assert.equal(dates.at(-1), '2027-02-12');
+  assert.equal(dates.at(-1), '2027-07-12');
 });
 
 test('Clinics without a clinic-specific date retain the existing platform date range', () => {
   const dates = getClinicBookingDateRange('2026-11-21', PLATFORM_START);
   assert.equal(dates[0], PLATFORM_START);
-  assert.equal(dates.at(-1), '2027-01-13');
-  assert.equal(dates.length, 31);
+  assert.equal(dates.at(-1), '2027-06-12');
+  assert.equal(dates.length, 181);
 });
 
 test('The server-side minimum-date check blocks earlier days but allows the first and later days', () => {

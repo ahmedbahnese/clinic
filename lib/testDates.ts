@@ -20,7 +20,7 @@ import { BOOKING_START_DATE, getTodayCairoDateString } from './rules.ts';
  *   distinct fixtures onto the same day and created false capacity /
  *   closure failures, so the fixture's week offset is preserved too.
  * - The result is always on/after max(today in Cairo, BOOKING_START_DATE)
- *   and within the 30-day booking horizon (at most anchor + 13 days).
+ *   and within the 180-day booking horizon (at most anchor + 13 days).
  *
  * This helper is for tests only. It must never be imported by app code:
  * production booking rules live in lib/rules.ts and
@@ -52,7 +52,7 @@ export function testAppointmentDate(fixtureIsoDate: string): string {
  * max(today in Cairo, BOOKING_START_DATE). Used when a test needs "a valid
  * near-future booking date" without a fixed fixture to anchor to (e.g. the
  * tracking invariant test, which used to book for "today" — impossible
- * before the intentional 2026-12-14 launch). Always within the 30-day
+ * before the intentional 2026-12-14 launch). Always within the 180-day
  * booking horizon (at most anchor + 6 days).
  */
 export function nextBookableWeekday(weekday: number): string {
