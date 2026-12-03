@@ -16,101 +16,107 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-function cropImageToDataUrl(
-  image: HTMLImageElement,
-  sourceY: number,
-  sourceHeight: number,
-): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = sourceHeight;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('تعذر إنشاء صفحة PDF في هذا المتصفح.');
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(
-    image,
-    0,
-    sourceY,
-    image.naturalWidth,
-    sourceHeight,
-    0,
-    0,
-    canvas.width,
-    sourceHeight,
-  );
-  return canvas.toDataURL('image/png');
-}
-
 /**
- * Creates a local, rasterized PDF from the visible receipt DOM. Raster output
- * intentionally preserves the existing Arabic RTL layout, logo and CSS without
- * reimplementing appointment data or sending any patient details to a server.
+ * Creates a local, rasterized, ONE-PAGE PDF from the visible receipt DOM.
+ * Raster output intentionally preserves the existing Arabic RTL layout, logo
+ * and CSS without reimplementing appointment data or sending any patient
+ * details to a server.
+ *
+ * One page by construction: the receipt is captured with the compact print
+ * sizing (see RECEIPT_PRINT_STYLES in components/ReceiptCard.tsx), and the
+ * single image is scaled down only if it is taller than the A4 content box.
+ *
+ * Two defects of the old code are fixed here:
+ * 1. The old slice loop emitted one PDF page per 272 mm of image height, so
+ *    a normal full receipt was 2 pages and slices could cut a text line
+ *    mid-glyph. The loop is gone; the image is drawn once, centred.
+ * 2. The old capture height was measured at the live (phone-narrow,
+ *    single-column) width and then scaled up to 720 px, although the clone
+ *    is rendered at 720 px (two-column layout, much shorter). The canvas was
+ *    therefore mostly blank white space below the receipt — and the slice
+ *    loop turned that blank space into extra pages. The height is now
+ *    measured at the capture width itself (see below).
  */
 export async function createReceiptPdf(receiptElement: HTMLElement): Promise<Blob> {
   if (!receiptElement.isConnected) {
     throw new Error('الإيصال غير ظاهر حاليًا. أعد فتح الإيصال ثم حاول مرة أخرى.');
   }
 
-  const sourceWidth = Math.max(receiptElement.getBoundingClientRect().width, 1);
-  const captureHeight = Math.ceil(
-    Math.max(receiptElement.scrollHeight, receiptElement.getBoundingClientRect().height)
-      * EXPORT_CAPTURE_WIDTH
-      / sourceWidth,
-  );
+  // Compact the receipt for capture (print sizing). Removed in `finally`
+  // even if the capture fails, so the on-screen receipt is never left compacted.
+  receiptElement.classList.add('receipt-pdf-compact');
+  try {
+    // Measure at the capture width: the clone is rendered at 720 px
+    // (two-column layout), but the live element may be phone-narrow
+    // (single column, much taller). Setting and restoring the width
+    // synchronously in one task forces the reflow for the measurement
+    // without any paint in between, so the user never sees the widened
+    // receipt. The +8 px guards against sub-pixel rounding clipping the
+    // bottom border of the card.
+    const previousWidth = receiptElement.style.width;
+    receiptElement.style.width = `${EXPORT_CAPTURE_WIDTH}px`;
+    const captureHeight = Math.ceil(
+      Math.max(receiptElement.scrollHeight, receiptElement.getBoundingClientRect().height),
+    ) + 8;
+    receiptElement.style.width = previousWidth;
 
-  const png = await toPng(receiptElement, {
-    cacheBust: true,
-    backgroundColor: '#ffffff',
-    pixelRatio: 2,
-    width: EXPORT_CAPTURE_WIDTH,
-    height: captureHeight,
-    style: {
-      width: `${EXPORT_CAPTURE_WIDTH}px`,
-      maxWidth: 'none',
-      boxSizing: 'border-box',
-      margin: '0',
-    },
-  });
+    const png = await toPng(receiptElement, {
+      cacheBust: true,
+      backgroundColor: '#ffffff',
+      pixelRatio: 2,
+      width: EXPORT_CAPTURE_WIDTH,
+      height: captureHeight,
+      style: {
+        width: `${EXPORT_CAPTURE_WIDTH}px`,
+        maxWidth: 'none',
+        boxSizing: 'border-box',
+        margin: '0',
+      },
+    });
 
-  const image = await loadImage(png);
-  if (!image.naturalWidth || !image.naturalHeight) {
-    throw new Error('تعذر قراءة صورة الإيصال الناتجة.');
-  }
+    const image = await loadImage(png);
+    if (!image.naturalWidth || !image.naturalHeight) {
+      throw new Error('تعذر قراءة صورة الإيصال الناتجة.');
+    }
 
-  const jsPdfModule = await import('jspdf');
-  const pdf = new jsPdfModule.jsPDF({
-    orientation: 'portrait',
-    unit: 'mm',
-    format: 'a4',
-    compress: true,
-  });
+    const jsPdfModule = await import('jspdf');
+    const pdf = new jsPdfModule.jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
 
-  const sourcePixelsPerMm = image.naturalWidth / PDF_CONTENT_WIDTH_MM;
-  const maxSliceHeight = Math.max(1, Math.floor(PDF_CONTENT_HEIGHT_MM * sourcePixelsPerMm));
-  let sourceY = 0;
-  let pageIndex = 0;
+    // Fit to one page: scale the single image down only if it exceeds the
+    // A4 content box, and draw it centred. The compact capture keeps the
+    // scale at/near 1 for typical receipts; the scaling guarantees one page
+    // even for very long instructions.
+    const sourcePixelsPerMm = image.naturalWidth / PDF_CONTENT_WIDTH_MM;
+    const imageWidthMm = image.naturalWidth / sourcePixelsPerMm;
+    const imageHeightMm = image.naturalHeight / sourcePixelsPerMm;
+    const scale = Math.min(
+      1,
+      PDF_CONTENT_WIDTH_MM / imageWidthMm,
+      PDF_CONTENT_HEIGHT_MM / imageHeightMm,
+    );
+    const renderedWidthMm = imageWidthMm * scale;
+    const renderedHeightMm = imageHeightMm * scale;
+    const offsetX = PDF_MARGIN_MM + (PDF_CONTENT_WIDTH_MM - renderedWidthMm) / 2;
+    const offsetY = PDF_MARGIN_MM + (PDF_CONTENT_HEIGHT_MM - renderedHeightMm) / 2;
 
-  while (sourceY < image.naturalHeight) {
-    const sliceHeight = Math.min(maxSliceHeight, image.naturalHeight - sourceY);
-    if (pageIndex > 0) pdf.addPage('a4', 'portrait');
-
-    const pageImage = cropImageToDataUrl(image, sourceY, sliceHeight);
-    const renderedHeightMm = sliceHeight / sourcePixelsPerMm;
     pdf.addImage(
-      pageImage,
+      png,
       'PNG',
-      PDF_MARGIN_MM,
-      PDF_MARGIN_MM,
-      PDF_CONTENT_WIDTH_MM,
+      offsetX,
+      offsetY,
+      renderedWidthMm,
       renderedHeightMm,
-      `receipt-page-${pageIndex}`,
+      'receipt-page-0',
       'FAST',
     );
 
-    sourceY += sliceHeight;
-    pageIndex += 1;
+    return pdf.output('blob');
+  } finally {
+    receiptElement.classList.remove('receipt-pdf-compact');
   }
-
-  return pdf.output('blob');
 }

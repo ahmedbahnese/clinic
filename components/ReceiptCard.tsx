@@ -21,6 +21,70 @@ import { Appointment } from '@/types';
 import { formatArabicDate } from '@/lib/rules';
 import { createReceiptPdf } from '@/lib/receiptPdf';
 
+/**
+ * Receipt print/PDF compaction (2026-12-03): Ahmed asked for the receipt PDF
+ * to look better and print on ONE A4 page with all fields in screen order.
+ * Screen classes stay untouched — these rules only apply in print, or when
+ * `.receipt-pdf-compact` is toggled for the html-to-image capture
+ * (see lib/receiptPdf.ts). Scoped under `#printable-receipt` (ID specificity
+ * 1,0,0) so they beat the globals dark-mode remaps (0,2,1) without touching
+ * globals.css. The `@media print` block and the `.receipt-pdf-compact`
+ * block carry the SAME values — keep them in sync (lib/receiptPdfPrint.test.ts
+ * asserts both contain the key values).
+ *
+ * Why this is needed: the receipt prints at screen sizing (p-6 sm:p-8,
+ * space-y-5, dead text-3xs/text-2xs classes from G1 rendering labels at the
+ * inherited size), so a full receipt overflows one A4 page and Chrome
+ * fragments/clips it; the generated PDF sliced it into pages by design.
+ * The compact sizes below bring a worst-case full receipt (all optional
+ * fields + 6 documents + 6 instruction paragraphs) to ~184 mm of the
+ * 281 mm printable height / 272 mm PDF content height.
+ */
+const RECEIPT_PRINT_STYLES = `
+@media print {
+  #printable-receipt { padding: 10px 14px !important; border-radius: 10px !important; font-size: 10pt !important; line-height: 1.3 !important; background: #ffffff !important; color: #163c3a !important; }
+  #printable-receipt > * + * { margin-top: 6px !important; }
+  #printable-receipt > div { padding-top: 3px !important; padding-bottom: 3px !important; }
+  #printable-receipt img { width: 32px !important; height: 32px !important; }
+  #printable-receipt h3 { font-size: 12pt !important; line-height: 1.25 !important; }
+  #printable-receipt [class*="text-3xs"] { font-size: 8.5pt !important; line-height: 1.3 !important; }
+  #printable-receipt [class*="text-2xs"] { font-size: 9pt !important; line-height: 1.35 !important; }
+  #printable-receipt [class*="text-[10px]"] { font-size: 7.5pt !important; }
+  #printable-receipt > div:first-child [class*="text-xs"] { font-size: 9.5pt !important; }
+  #printable-receipt [class*="grid"] { gap: 8px !important; }
+  #printable-receipt [class*="bg-teal-50"] { padding: 8px !important; background-color: #e6f4f1 !important; }
+  #printable-receipt [class*="bg-emerald-100"] { background-color: #d1fae5 !important; }
+  #printable-receipt [class*="bg-red-100"] { background-color: #fee2e2 !important; }
+  #printable-receipt [class*="bg-amber-100"] { background-color: #fef3c7 !important; }
+  #printable-receipt [class*="bg-blue-100"] { background-color: #dbeafe !important; }
+  #printable-receipt [class*="text-[#163C3A]"], #printable-receipt [class*="text-[#124E4A]"], #printable-receipt [class*="text-slate-700"] { color: #163c3a !important; }
+  #printable-receipt [class*="text-[#087F78]"] { color: #087f78 !important; }
+  #printable-receipt [class*="text-slate-400"], #printable-receipt [class*="text-slate-500"] { color: #64748b !important; }
+  #printable-receipt [class*="text-teal-950"] { color: #042f2e !important; }
+  #printable-receipt [class*="border-"] { border-color: #cbd5e1 !important; }
+}
+#printable-receipt.receipt-pdf-compact { padding: 10px 14px !important; border-radius: 10px !important; font-size: 10pt !important; line-height: 1.3 !important; background: #ffffff !important; color: #163c3a !important; }
+#printable-receipt.receipt-pdf-compact > * + * { margin-top: 6px !important; }
+#printable-receipt.receipt-pdf-compact > div { padding-top: 3px !important; padding-bottom: 3px !important; }
+#printable-receipt.receipt-pdf-compact img { width: 32px !important; height: 32px !important; }
+#printable-receipt.receipt-pdf-compact h3 { font-size: 12pt !important; line-height: 1.25 !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-3xs"] { font-size: 8.5pt !important; line-height: 1.3 !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-2xs"] { font-size: 9pt !important; line-height: 1.35 !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-[10px]"] { font-size: 7.5pt !important; }
+#printable-receipt.receipt-pdf-compact > div:first-child [class*="text-xs"] { font-size: 9.5pt !important; }
+#printable-receipt.receipt-pdf-compact [class*="grid"] { gap: 8px !important; }
+#printable-receipt.receipt-pdf-compact [class*="bg-teal-50"] { padding: 8px !important; background-color: #e6f4f1 !important; }
+#printable-receipt.receipt-pdf-compact [class*="bg-emerald-100"] { background-color: #d1fae5 !important; }
+#printable-receipt.receipt-pdf-compact [class*="bg-red-100"] { background-color: #fee2e2 !important; }
+#printable-receipt.receipt-pdf-compact [class*="bg-amber-100"] { background-color: #fef3c7 !important; }
+#printable-receipt.receipt-pdf-compact [class*="bg-blue-100"] { background-color: #dbeafe !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-[#163C3A]"], #printable-receipt.receipt-pdf-compact [class*="text-[#124E4A]"], #printable-receipt.receipt-pdf-compact [class*="text-slate-700"] { color: #163c3a !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-[#087F78]"] { color: #087f78 !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-slate-400"], #printable-receipt.receipt-pdf-compact [class*="text-slate-500"] { color: #64748b !important; }
+#printable-receipt.receipt-pdf-compact [class*="text-teal-950"] { color: #042f2e !important; }
+#printable-receipt.receipt-pdf-compact [class*="border-"] { border-color: #cbd5e1 !important; }
+`;
+
 export interface ReceiptCardProps {
   appointment: Appointment;
   phoneQuery?: string;
@@ -375,6 +439,12 @@ export default function ReceiptCard({
         <div className="pt-4 border-t border-slate-100 text-center text-3xs text-slate-400 leading-relaxed font-semibold">
           أبو حمص – دمسنا – محافظة البحيرة • مستشفى الأطفال التخصصي
         </div>
+
+        {/* Scoped print/PDF styles (last child so space-y margins stay on real
+            sections). Renders nothing; applies document-wide because all
+            rules are scoped to #printable-receipt. Also part of the captured
+            subtree for the html-to-image PDF path. */}
+        <style>{RECEIPT_PRINT_STYLES}</style>
       </div>
 
       {/* Action Toolbar (Strictly hidden during printing) */}
