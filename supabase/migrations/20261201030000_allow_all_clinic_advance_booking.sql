@@ -140,7 +140,7 @@ BEGIN
            AND cs.clinic_id = p_clinic_id
            AND cs.is_active = true
            AND cs.exception_date = p_appointment_date
-       )) THEN
+       ) THEN
       RETURN jsonb_build_object('success', false, 'error', 'العيادة لا تعمل في هذا اليوم (عطلة أسبوعية).');
     END IF;
     v_effective_capacity := v_clinic.max_daily_slots;
