@@ -8,6 +8,7 @@ import {
   escapeHtml,
   rosterImageFileName,
   downloadRosterImage,
+  isIOSDevice,
   type RosterPrintMeta,
 } from './printRoster.ts';
 import type { Appointment } from '../types/index.ts';
@@ -118,23 +119,44 @@ test('PrintRoster 5: user-derived strings are escaped in the print document', ()
 
 const DASH = 'app/staff/(protected)/dashboard/page.tsx';
 
-test('PrintRoster 6: dashboard opens the roster in a fresh window in standalone mode, with a window.print() fallback', () => {
+test('PrintRoster 6: the opened document prints itself — no cross-window print calls from the PWA', () => {
   const src = read(DASH);
   assert.ok(src.includes('buildRosterPrintDocument'), 'roster document builder exists');
   assert.ok(src.includes('openRosterWindow'), 'fresh-window opener exists');
   assert.ok(src.includes("window.open('', '_blank')"), 'opens a fresh print window');
+  const docBuilder = src.slice(
+    src.indexOf('const buildRosterPrintDocument'),
+    src.indexOf('const openRosterWindow'),
+  );
+  assert.ok(docBuilder.includes('buildRosterPrintHtml('), 'print document is built with the roster builder');
   assert.ok(
-    src.includes('buildRosterPrintHtml(displayedAppointments,'),
+    docBuilder.includes('displayedAppointments,'),
     'print document is built from displayedAppointments — the exact list on screen',
   );
+  assert.ok(docBuilder.includes('{ autoPrint }'), 'autoPrint is passed into buildRosterPrintHtml');
   assert.ok(src.includes('printWindow.document.write(html)'), 'roster HTML written into the new window');
   assert.ok(src.includes('printWindow.document.close()'), 'new document closed before printing');
-  assert.ok(src.includes('printWindow.print()'), 'print() is called on the new window, not the PWA page');
+  assert.ok(!src.includes('printWindow.print()'), 'no cross-window print() call from the opener (silently fails across processes)');
+  assert.ok(!src.includes('printWindow.onload'), 'no cross-window onload assignment');
+  assert.ok(!src.includes('printWindow.focus()'), 'no cross-window focus() call');
   assert.ok(src.includes("if (!printWindow)"), 'popup-blocked case is handled');
   assert.ok(src.includes('handleRosterPrintPdf'), 'print-PDF action exists');
   assert.ok(src.includes("window.matchMedia('(display-mode: standalone)')"), 'standalone detection via display-mode');
   assert.ok(src.includes('standalone?: boolean'), 'standalone detection via navigator.standalone');
   assert.ok(src.includes("isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'"), 'button label tells standalone users a print window opens');
+  // Standalone failure path: an alert, never a silent bare window.print() fallback.
+  const pdfHandler = src.slice(src.indexOf('const handleRosterPrintPdf'), src.indexOf('const handleRosterDownloadImage'));
+  const pdfStandalone = pdfHandler.slice(
+    pdfHandler.indexOf('if (isStandalone)'),
+    pdfHandler.indexOf('return;', pdfHandler.indexOf('if (isStandalone)')),
+  );
+  assert.ok(pdfStandalone.includes('alert('), 'standalone print failure shows an alert');
+  assert.ok(pdfStandalone.includes('تعذّر فتح نافذة الطباعة'), 'alert text names the print window');
+  assert.ok(!pdfStandalone.includes('window.print()'), 'no silent window.print() fallback in the standalone branch');
+  // «فتح» failure: standalone alerts, browser tabs keep the in-page print fallback.
+  const openHandler = src.slice(src.indexOf('const handleRosterOpen'), src.indexOf('const handleRosterPrintPdf'));
+  assert.ok(openHandler.includes('تعذّر فتح نافذة الكشف'), 'standalone open failure shows an alert');
+  assert.ok(openHandler.includes('window.print()'), 'browser-tab open failure still falls back to in-page print');
 });
 
 test('PrintRoster 7: DOM roster header records status filter + search query', () => {
@@ -210,7 +232,7 @@ test('PrintRoster 10: the opened roster window has a close + print toolbar that 
   );
 });
 
-test('PrintRoster 11: download-as-image produces a PNG download from the on-screen sheet', async () => {
+test('PrintRoster 11: download-as-image produces a PNG download from the on-screen sheet', () => {
   assert.equal(
     rosterImageFileName('ALL', '2026-12-14'),
     'BSCH-Roster-ALL-2026-12-14.png',
@@ -238,13 +260,103 @@ test('PrintRoster 11: download-as-image produces a PNG download from the on-scre
     'image action downloads with the clinic + date file name',
   );
   assert.ok(src.includes('rosterImageBusy'), 'image action shows a busy state while capturing');
+  assert.ok(src.includes("outcome === 'cancelled'"), 'a cancelled iOS share shows no error alert');
+});
 
+// Ahmed 2026-12-03 23:09 EET: «زرار الطباعة للكشف مازال مش شغال علي التطبيق
+// المثبت» + «تحميل الكشف كصورة مش شغاله ... بيطلع صفحة بيضاء» — two separate
+// root causes, both proved in code/library source:
+// (1) the auto-print ran from the opener's (PWA) JS context against a
+// window in another app/process (Safari tab) and its try/catch swallowed
+// the cross-process failure — the opened document must print itself;
+// (2) the image capture forced the hidden sheet off-screen (left:
+// -10000px, copied onto html-to-image's clone → blank PNG) and delivered
+// it as a data: URL, which WebKit ignores `download` for (navigation to a
+// blank PNG → blank white page). Capture now clones into a clipped
+// wrapper and delivers via toBlob + share/blob-URL.
+
+test('PrintRoster 12: autoPrint documents print themselves; view-only documents do not', () => {
+  const auto = buildRosterPrintHtml(audiologyApts, meta(), { autoPrint: true });
+  assert.ok(auto.includes("addEventListener('load'"), 'auto-print waits for load when the document is still loading');
+  assert.ok(auto.includes("document.readyState === 'complete'"), 'auto-print also fires if the document already loaded');
+  assert.ok(auto.includes('var printed = false'), 'printed guard prevents a double dialog');
+  assert.ok(auto.includes("setTimeout(function () { window.print(); }, 300)"), 'the document prints itself after a short delay');
+  assert.ok(auto.includes('roster-toolbar'), 'toolbar still present in the auto-print document');
+  assert.equal(auto.split('<script').length - 1, 1, 'still exactly one script block with auto-print merged in');
+
+  const view = buildRosterPrintHtml(audiologyApts, meta());
+  assert.ok(!view.includes('var printed = false'), 'view-only document has no self-print guard');
+  assert.ok(!view.includes("document.readyState === 'complete'"), 'view-only document has no self-print block');
+  assert.ok(!view.includes("setTimeout(function () { window.print(); }, 300)"), 'view-only document never prints by itself');
+  assert.equal(view.split('<script').length - 1, 1, 'still exactly one script block without auto-print');
+  assert.ok(view.includes('roster-toolbar'), 'toolbar still present in the view-only document');
+});
+
+test('PrintRoster 13: image capture never moves the sheet off-screen and never builds a data URL', () => {
   const lib = read('lib/printRoster.ts');
   assert.ok(lib.includes("await import('html-to-image')"), 'capture reuses html-to-image (no new library)');
-  assert.ok(lib.includes('toPng(sheetElement'), 'sheet is captured to PNG');
-  assert.ok(lib.includes('link.download = fileName'), 'capture triggers a file download');
-  assert.ok(lib.includes("sheetElement.style.left = '-10000px'"), 'hidden sheet is laid out off-screen for capture');
-  assert.ok(lib.includes('} finally {'), 'inline styles are restored after capture');
+  assert.ok(lib.includes('toBlob('), 'capture produces a Blob, not a data URL');
+  assert.ok(!lib.includes('toPng(sheetElement'), 'no toPng capture of the sheet');
+  assert.ok(!lib.includes("'-10000px'"), 'nothing is ever positioned 10000px off-screen');
+  assert.ok(!lib.includes('sheetElement.style.'), "the live sheet's inline styles are never mutated");
+  assert.ok(lib.includes('cloneNode(true)'), 'the sheet is cloned for capture');
+  assert.ok(lib.includes('height:0;overflow:hidden'), 'the capture wrapper is clipped visually, never off-screen');
+  assert.ok(lib.includes('wrapper.remove()'), 'the temporary wrapper is removed after capture');
+  assert.ok(lib.includes('} finally {'), 'the wrapper is removed even when capture fails');
+  assert.ok(lib.includes('navigator.share'), 'iOS delivery uses the native share sheet');
+  assert.ok(lib.includes('canShare'), 'share is only used when the platform accepts files');
+  assert.ok(lib.includes('URL.createObjectURL'), 'non-iOS delivery uses a blob URL');
+  assert.ok(lib.includes('document.body.appendChild(link)'), 'the download anchor is appended to the body before clicking');
+  assert.ok(lib.includes('URL.revokeObjectURL'), 'the blob URL is revoked after the download starts');
+  assert.ok(lib.includes('document.fonts'), 'capture waits for web fonts (Arabic shaping)');
+});
+
+test('PrintRoster 14: isIOSDevice detects iOS (incl. iPadOS) and downloadRosterImage still rejects a detached sheet', async () => {
+  assert.equal(
+    isIOSDevice(
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15',
+      'iPhone',
+      5,
+    ),
+    true,
+    'iPhone user agent is iOS',
+  );
+  assert.equal(
+    isIOSDevice(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+      'MacIntel',
+      5,
+    ),
+    true,
+    'iPadOS reporting MacIntel with touch points is iOS',
+  );
+  assert.equal(
+    isIOSDevice(
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36',
+      'MacIntel',
+      0,
+    ),
+    false,
+    'a real Mac without touch points is not iOS',
+  );
+  assert.equal(
+    isIOSDevice(
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Win32',
+      0,
+    ),
+    false,
+    'Windows Chrome is not iOS',
+  );
+  assert.equal(
+    isIOSDevice(
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+      'Linux armv8l',
+      5,
+    ),
+    false,
+    'Android is not iOS',
+  );
 
   await assert.rejects(
     () => downloadRosterImage({ isConnected: false } as unknown as HTMLElement, 'x.png'),
