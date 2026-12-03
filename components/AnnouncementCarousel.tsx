@@ -15,16 +15,19 @@ function safeLink(value?: string) {
   try { const parsed = new URL(normalized); return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : null; } catch { return null; }
 }
 
-// Empty-band fix (2026-12-03): the slide panel used to be a fixed tall box
-// (h-[290px]) with the image fitted by object-contain, so a landscape image
-// letterboxed with large dark bands above and below it — e.g. the 1024x682
-// entrance photo in a 290px card leaves (290 - 290/1.501)/2 = 48px bands at
-// 414px viewport, exactly what Ahmed circled in his screenshot. Now the
-// panel takes its aspect ratio from the image itself (reported by
-// onLoadingComplete), so the image fills the panel exactly and the card
-// hugs the image: no band on any slide, before or after navigating. The
-// fallback ratio only applies while the image is still loading; the
-// no-image gradient keeps a fixed 16/10 ratio so the card never collapses.
+// Empty-band fix (2026-12-03) + stage-height follow-up (2026-12-03): the
+// slide panel used to be a fixed tall box (h-[290px]) with the image fitted
+// by object-contain, so a landscape image letterboxed with large dark bands
+// above and below it — e.g. the 1024x682 entrance photo in a 290px card
+// leaves (290 - 290/1.501)/2 = 48px bands at 414px viewport, exactly what
+// Ahmed circled in his screenshot. PR #19 made each panel take its aspect
+// ratio from the image itself, so the card hugs the image — but the stage
+// stayed the TALLEST card, so on the shorter entrance slide the photo still
+// floated with 42-72px of empty space above and below it (45.6px at 390px),
+// and the panel's dark-green background showed as a solid green rectangle
+// while images were still loading over 4G. Now the panel background is
+// white for carousel panels (the modal keeps its dark background), so no
+// green can ever show through — not while loading, not in a letterbox gap.
 const PANEL_FALLBACK_RATIO = '3 / 2';
 const PANEL_NO_IMAGE_RATIO = '16 / 10';
 
@@ -33,7 +36,7 @@ function MediaPanel({ item, modal = false, onMediaReady }: { item: DisplayAnnoun
   const [ratio, setRatio] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const showImage = hasImage && !failed;
-  return <div data-ratio-loaded={showImage ? (ratio !== null) : true} className={`${modal ? 'relative min-h-0 flex-1' : 'relative w-full'} overflow-hidden bg-[#0A3D39] ${item.image_frameless ? 'rounded-none' : modal ? 'rounded-none' : ''}`} style={modal ? undefined : { aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}>
+  return <div className={`${modal ? 'relative min-h-0 flex-1' : 'relative w-full'} overflow-hidden ${modal ? 'bg-[#0A3D39]' : 'bg-white'} ${item.image_frameless ? 'rounded-none' : modal ? 'rounded-none' : ''}`} style={modal ? undefined : { aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}>
     {showImage && <Image src={item.image_url!} alt="" fill unoptimized onLoadingComplete={(img) => { if (img.naturalWidth > 0 && img.naturalHeight > 0) setRatio(`${img.naturalWidth} / ${img.naturalHeight}`); onMediaReady?.(); }} onError={() => { setFailed(true); onMediaReady?.(); }} className={`object-contain transition-transform duration-700 ${item.image_3d ? 'scale-[1.04]' : ''}`} style={item.image_3d ? { transform: 'perspective(1000px) rotateX(3deg) rotateY(-3deg) scale(1.04)', transformOrigin: 'center center' } : undefined} sizes={modal ? '(max-width: 640px) 92vw, 620px' : '(max-width: 640px) 78vw, 430px'} />}
     {!showImage && <div className="absolute inset-0 bg-gradient-to-br from-[#0A3D39] via-[#087F78] to-[#06302f]" />}
   </div>;
@@ -66,33 +69,33 @@ export default function AnnouncementCarousel({ config, slot }: Props) {
   const announcements = useMemo(() => resolveNoticeAnnouncements(config, slot, now, false), [config, slot, now]);
   const autoplayEnabled = config?.display?.autoplay_enabled !== false;
   const intervalSeconds = Math.min(60, Math.max(2, config?.display?.autoplay_seconds || 5));
-  // Empty-band fix (2026-12-03): cards hug their images, so the stage
-  // height is the tallest centre card, measured from a hidden strip that
-  // renders one CardVisual per slide at exactly the centre card's width.
-  // The stage never changes height when navigating (the dots below never
-  // jump), and a shorter slide is centred in it — its card still has no
-  // band inside it, only page-background space around it. Before the
-  // images load, the CMS height setting is the fallback (see heightClass).
-  const measureRef = useRef<HTMLDivElement>(null);
+  // Stage-height follow-up (2026-12-03): PR #19 made each card hug its own
+  // image, but the stage stayed the TALLEST centre card (measured from a
+  // hidden strip), so on the shorter entrance slide the photo still floated
+  // with 42-72px of empty space above and below it (45.6px at 390px) — the
+  // same region Ahmed circled, and still visible on a fresh phone with no
+  // cache. The hidden strip was also fragile: its images sit in a
+  // visibility:hidden subtree, where lazy-loaded images may never fire
+  // onLoadingComplete, leaving the stage stuck at the CMS fallback height.
+  // Now the stage is measured from the VISIBLE centre card itself, so it
+  // hugs the ACTIVE slide exactly — zero empty space above or below the
+  // photo on every slide, before and after navigating. The dots below may
+  // shift a little when the slide changes height; that is acceptable
+  // (Ahmed's requirement is zero empty space, not fixed dots), and the
+  // height change animates via transition-[height]. Side cards always fit
+  // inside the active stage (tightest margin 0.8px at >=640px, entrance
+  // active) — verified in lib/carouselStageHeight.test.ts.
+  const centreRef = useRef<HTMLButtonElement>(null);
   const [stageHeight, setStageHeight] = useState<number | null>(null);
   const [mediaTick, setMediaTick] = useState(0);
   const measureStage = useCallback(() => {
-    const strip = measureRef.current;
-    if (!strip) return;
-    // Only trust the measurement once every slide's image has reported its
-    // real ratio (or fallen back to the gradient): measuring earlier would
-    // use the 3/2 loading fallback and briefly shrink the stage below the
-    // tallest slide, then grow it again. Until then the CMS fallback height
-    // stays, exactly as today.
-    const cards = Array.from(strip.querySelectorAll('[data-measure-card]')) as HTMLElement[];
-    if (cards.length === 0) return;
-    const ready = cards.every((card) => card.querySelector('[data-ratio-loaded="true"]'));
-    if (!ready) return;
-    const max = Math.max(...cards.map((card) => card.offsetHeight));
-    if (max > 0) setStageHeight((prev) => (prev !== null && Math.abs(prev - max) <= 1 ? prev : max));
+    const card = centreRef.current;
+    if (!card) return;
+    const height = card.offsetHeight;
+    if (height > 0) setStageHeight((prev) => (prev !== null && Math.abs(prev - height) <= 1 ? prev : height));
   }, []);
   const handleMediaReady = useCallback(() => setMediaTick((tick) => tick + 1), []);
-  useEffect(() => { measureStage(); }, [measureStage, mediaTick, announcements]);
+  useEffect(() => { measureStage(); }, [measureStage, mediaTick, announcements, activeIndex]);
   useEffect(() => {
     let timer: number | undefined;
     const onResize = () => { window.clearTimeout(timer); timer = window.setTimeout(measureStage, 150); };
@@ -136,10 +139,10 @@ export default function AnnouncementCarousel({ config, slot }: Props) {
   const current = announcements[activeIndex];
   const previous = announcements.length > 1 ? announcements[(activeIndex - 1 + announcements.length) % announcements.length] : null;
   const next = announcements.length > 1 ? announcements[(activeIndex + 1) % announcements.length] : null;
-  // Pre-measure fallback only: once the images load, the stage height is
-  // the measured tallest centre card (see measureStage). The CMS height
-  // setting no longer forces a fixed card height — that fixed height was
-  // what letterboxed every landscape image into dark bands.
+  // Pre-measure fallback only: until the visible centre card is measured,
+  // the CMS height setting is the fallback. The CMS height setting no
+  // longer forces a fixed card height — that fixed height was what
+  // letterboxed every landscape image into dark bands.
   const heightClass = config.display?.height === 'compact' ? 'h-[230px] sm:h-[280px]' : 'h-[290px] sm:h-[370px]';
   const widthClass = config.display?.width === 'contained' ? 'max-w-[1100px]' : 'max-w-[1280px]';
   const renderSide = (item: DisplayAnnouncement | null, side: 'previous' | 'next') => item && <button type="button" onClick={() => change(side === 'previous' ? -1 : 1)} className={`absolute top-1/2 ${side === 'previous' ? 'left-[-4%] sm:left-[12%]' : 'right-[-4%] sm:right-[12%]'} z-10 w-[52vw] sm:w-[58vw] max-w-[340px] -translate-y-1/2 opacity-60 transition-all duration-500 hover:opacity-90 ${cardClasses(item)} scale-[.84]`} aria-label={side === 'previous' ? 'الإعلان السابق' : 'الإعلان التالي'}><CardVisual item={item} onMediaReady={handleMediaReady} /></button>;
@@ -152,20 +155,11 @@ export default function AnnouncementCarousel({ config, slot }: Props) {
         <div className={`relative mx-auto transition-[height] duration-500 ${heightClass}`} style={stageHeight !== null ? { height: stageHeight } : undefined}>
           {renderSide(previous, 'previous')}
           {renderSide(next, 'next')}
-          <button type="button" onClick={() => setOpened(current)} className={`absolute left-1/2 top-1/2 z-20 w-[70vw] sm:w-[78vw] max-w-[430px] -translate-x-1/2 -translate-y-1/2 text-right ${cardClasses(current)}`} aria-label="فتح تفاصيل الإعلان الحالي"><CardVisual item={current} onMediaReady={handleMediaReady} /></button>
+          <button ref={centreRef} type="button" onClick={() => setOpened(current)} className={`absolute left-1/2 top-1/2 z-20 w-[70vw] sm:w-[78vw] max-w-[430px] -translate-x-1/2 -translate-y-1/2 text-right ${cardClasses(current)}`} aria-label="فتح تفاصيل الإعلان الحالي"><CardVisual item={current} onMediaReady={handleMediaReady} /></button>
           {announcements.length > 1 && <><button type="button" onClick={() => change(-1)} className="absolute left-[8%] top-1/2 z-30 inline-flex h-8 w-8 sm:h-10 sm:w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#087F78] shadow-lg sm:left-[7%]" aria-label="الإعلان السابق"><ChevronLeft className="h-5 w-5" /></button><button type="button" onClick={() => change(1)} className="absolute right-[8%] top-1/2 z-30 inline-flex h-8 w-8 sm:h-10 sm:w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#087F78] shadow-lg sm:right-[7%]" aria-label="الإعلان التالي"><ChevronRight className="h-5 w-5" /></button></>}
         </div>
         {announcements.length > 1 && <div className="mt-4 flex items-center justify-center gap-2" aria-live="polite"><span className="text-xs font-bold text-[#5A6E85]">{activeIndex + 1} / {announcements.length}</span>{announcements.map((item, index) => <button key={item.id} type="button" onClick={() => setActiveIndex(index)} className={`h-2 rounded-full transition-all ${index === activeIndex ? 'w-7 bg-[#087F78]' : 'w-2 bg-[#B7DCD7]'}`} aria-label={`عرض الإعلان ${index + 1}`} />)}</div>}
       </div>
-    </div>
-    {/* Hidden measuring strip (empty-band fix): one CardVisual per slide at
-        exactly the centre card's width. The stage height is the tallest of
-        these, so every slide's image fills its card with no band, centre
-        and sides, before and after navigating. visibility:hidden keeps the
-        images loading (same URLs as the visible cards, so cached) without
-        showing anything or taking layout space (absolute). */}
-    <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0">
-      {announcements.map((item) => <div key={item.id} data-measure-card className="w-[70vw] sm:w-[78vw] max-w-[430px]"><CardVisual item={item} onMediaReady={handleMediaReady} /></div>)}
     </div>
     {opened && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpened(null); }}><div className="relative w-full max-w-2xl" role="dialog" aria-modal="true" aria-label="تفاصيل الإعلان"><button type="button" onClick={() => setOpened(null)} className="absolute -top-12 right-0 z-10 rounded-full bg-white/10 p-2 text-white" aria-label="إغلاق"><X className="h-5 w-5" /></button><div className={`${opened.image_frameless ? 'rounded-none' : 'rounded-3xl'} max-h-[86vh] overflow-y-auto bg-white shadow-2xl`}><div className="h-[52vh] max-h-[560px] min-h-[300px]"><CardVisual item={opened} modal /></div>{(opened.details?.trim() || openedLink) && <div className="space-y-4 bg-white p-5 text-right" dir="rtl">{opened.details?.trim() && <p className="whitespace-pre-wrap text-sm leading-7 text-[#163C3A]">{opened.details.trim()}</p>}{openedLink && <div className="text-center"><a href={openedLink} target={openedLink.startsWith('/') ? undefined : '_blank'} rel="noreferrer" className="inline-flex items-center rounded-xl bg-[#087F78] px-6 py-3 text-sm font-black text-white shadow-lg">{openedLinkLabel} <ExternalLink className="mr-1 h-4 w-4" /></a></div>}</div>}</div>{announcements.length > 1 && <><button type="button" onClick={() => change(-1)} className="absolute left-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="السابق"><ChevronLeft /></button><button type="button" onClick={() => change(1)} className="absolute right-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="التالي"><ChevronRight /></button></>}</div></div>}
   </section>;
