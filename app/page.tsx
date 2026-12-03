@@ -31,18 +31,18 @@ export async function generateMetadata(): Promise<Metadata> {
         { url: '/favicon.ico' },
       ],
       shortcut: iconUrl,
-      // iOS home-screen icon: MUST be the dedicated 180x180 emblem-only
-      // icon, never the CMS favicon (iconUrl). The favicon is the full
-      // lockup (emblem + Arabic/English text + tagline): at home-screen
-      // size the text is illegible, the artwork is edge-to-edge, and iOS's
-      // squircle mask clips it — and because this generateMetadata runs on
-      // the homepage, it overrides the root layout's apple entry on the
-      // exact page users Share -> Add to Home Screen from, which is why the
-      // logo never appeared as a proper app icon. If the logo changes,
+      // iOS home-screen icon: MUST be the dedicated 512x512 full-logo
+      // icon, never the CMS favicon (iconUrl). The favicon is the
+      // low-res 330x330 version of the same artwork with no sizes, and
+      // because this generateMetadata runs on the homepage, it overrides
+      // the root layout's apple entry on the exact page users
+      // Share -> Add to Home Screen from — which is why the logo never
+      // appeared as a proper app icon until PR #26. If the logo changes,
       // regenerate public/pwa/apple-touch-icon.png (see
       // scripts/generate_apple_touch_icon.py) instead of pointing `apple`
-      // back at iconUrl.
-      apple: [{ url: '/pwa/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+      // back at iconUrl. Per Ahmed's instruction (2026-12-03): the icon is
+      // the full logo image itself — no tile, no card, no added background.
+      apple: [{ url: '/pwa/apple-touch-icon.png', sizes: '512x512', type: 'image/png' }],
     },
     openGraph: {
       title: settings.meta_title,

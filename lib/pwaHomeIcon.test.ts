@@ -82,29 +82,75 @@ function pngPixels(path: string): { width: number; height: number; pixel: (x: nu
   };
 }
 
-test('apple-touch-icon exists at 180x180, RGB with no alpha channel', () => {
+const luminance = ([r, g, b]: [number, number, number]) => 0.299 * r + 0.587 * g + 0.114 * b;
+/** Dark-blue text pixels of the Arabic/English title + tagline rows. */
+const isTextPixel = ([r, _g, b]: [number, number, number]) => b > 120 && b - r > 60 && r < 110;
+/** Gold (eagle) or dark pixels of the eagle at the top centre. */
+const isEaglePixel = ([r, g, b]: [number, number, number]) =>
+  (r > 150 && g > 100 && b < 110) || luminance([r, g, b]) < 110;
+
+test('apple-touch-icon exists at 512x512, RGB with no alpha channel', () => {
   assert.ok(existsSync(ICON_PATH), 'missing public/pwa/apple-touch-icon.png');
   const { width, height } = pngPixels(ICON_PATH);
-  assert.equal(width, 180, 'icon width must be 180');
-  assert.equal(height, 180, 'icon height must be 180');
+  assert.equal(width, 512, 'icon width must be 512');
+  assert.equal(height, 512, 'icon height must be 512');
 });
 
-test('icon corners are the solid brand teal, never transparent or black', () => {
-  const { pixel } = pngPixels(ICON_PATH);
-  for (const [x, y] of [[2, 2], [177, 2], [2, 177], [177, 177]] as const) {
-    assert.deepEqual(pixel(x, y), BRAND_TEAL, `corner (${x},${y}) must be brand teal`);
+test('icon is the full logo itself — no tile, no added background, full artwork present', () => {
+  // Ahmed's instruction (2026-12-03 23:25 EET): «من غير بلاطة خضرا ولا
+  // حاجه هي الصورة فقط» — the icon is JUST the image, nothing added.
+  // The PR #26 emblem-only crop on a brand-teal tile is rejected, so:
+  // there must be no tile colour anywhere in the file.
+  const { width, height, pixel } = pngPixels(ICON_PATH);
+  let tealPixels = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const p = pixel(x, y);
+      if (p[0] === BRAND_TEAL[0] && p[1] === BRAND_TEAL[1] && p[2] === BRAND_TEAL[2]) tealPixels++;
+    }
   }
-  // The emblem is present in the middle: not teal, not blank white.
-  const centre = pixel(90, 90);
-  assert.notDeepEqual(centre, BRAND_TEAL, 'centre must show the emblem, not the background');
-  assert.notDeepEqual(centre, [255, 255, 255], 'centre must show the emblem, not blank card');
+  assert.equal(tealPixels, 0, 'icon must contain no brand-teal tile pixels at all');
+
+  // The corners are the image's own light sky background, not a tile.
+  for (const [x, y] of [[2, 2], [509, 2], [2, 509], [509, 509]] as const) {
+    const corner = pixel(x, y);
+    assert.notDeepEqual(corner, BRAND_TEAL, `corner (${x},${y}) must not be brand teal`);
+    assert.ok(luminance(corner) > 180, `corner (${x},${y}) must be the light sky background, got ${corner}`);
+  }
+
+  // The full logo artwork is present, not just the emblem crop: the
+  // Arabic/English title + tagline rows carry thousands of dark-blue
+  // text pixels (measured 10,962 on the generated icon; the emblem-only
+  // crop had none). Threshold is ~10x below the measured value.
+  let textPixels = 0;
+  for (let y = 320; y < 476; y++) {
+    for (let x = 0; x < width; x++) {
+      if (isTextPixel(pixel(x, y))) textPixels++;
+    }
+  }
+  assert.ok(textPixels >= 1000, `text band must hold the logo text, found ${textPixels} dark-blue pixels`);
+
+  // The eagle is present at the top centre (measured 4,193 gold/dark
+  // pixels in the box; threshold is ~8x below).
+  let eaglePixels = 0;
+  for (let y = 5; y < 101; y++) {
+    for (let x = 220; x < 296; x++) {
+      if (isEaglePixel(pixel(x, y))) eaglePixels++;
+    }
+  }
+  assert.ok(eaglePixels >= 500, `eagle must be present at the top centre, found ${eaglePixels} pixels`);
+
+  // The red heart sits at the centre of the full logo — the emblem-only
+  // crop had the blue figures / white card there instead.
+  const [r, g, b] = pixel(256, 256);
+  assert.ok(r > 180 && g < 110 && b < 110, `centre must be the red heart, got (${r},${g},${b})`);
 });
 
-test('layout declares the dedicated icon with sizes 180x180, not the full lockup', () => {
+test('layout declares the dedicated icon with sizes 512x512, not the full lockup', () => {
   assert.match(
     LAYOUT,
-    /apple:\s*\[\s*\{\s*url:\s*'\/pwa\/apple-touch-icon\.png',\s*sizes:\s*'180x180',\s*type:\s*'image\/png'\s*\}\s*\]/,
-    'layout must declare apple-touch-icon 180x180',
+    /apple:\s*\[\s*\{\s*url:\s*'\/pwa\/apple-touch-icon\.png',\s*sizes:\s*'512x512',\s*type:\s*'image\/png'\s*\}\s*\]/,
+    'layout must declare apple-touch-icon 512x512',
   );
   assert.doesNotMatch(LAYOUT, /apple:\s*'\/logo-main\.png'/, 'apple icon must not be the full lockup');
   // The other icon entries are untouched: favicon + logo-main stay as-is.
@@ -121,8 +167,8 @@ test('homepage generateMetadata does not override the apple icon with the CMS fa
   const meta = HOMEPAGE.slice(HOMEPAGE.indexOf('generateMetadata'));
   assert.match(
     meta,
-    /apple:\s*\[\s*\{\s*url:\s*'\/pwa\/apple-touch-icon\.png',\s*sizes:\s*'180x180',\s*type:\s*'image\/png'\s*\}\s*\]/,
-    'homepage must declare apple-touch-icon 180x180',
+    /apple:\s*\[\s*\{\s*url:\s*'\/pwa\/apple-touch-icon\.png',\s*sizes:\s*'512x512',\s*type:\s*'image\/png'\s*\}\s*\]/,
+    'homepage must declare apple-touch-icon 512x512',
   );
   assert.doesNotMatch(meta, /apple:\s*iconUrl/, 'homepage apple icon must not be the CMS favicon');
   // The browser favicon stays CMS-controlled; only the iOS icon is fixed.
@@ -131,8 +177,12 @@ test('homepage generateMetadata does not override the apple icon with the CMS fa
 });
 
 test('generator script pins the same icon contract', () => {
-  assert.match(GENERATOR, /BRAND_BG = \(8, 127, 120\)/);
-  assert.match(GENERATOR, /ICON_SIZE = 180/);
-  assert.match(GENERATOR, /EMBLEM_CROP = \(0, 0, 512, 308\)/);
+  // The source is Ahmed's own 1254x1254 full-logo file, not the 512px lockup.
+  assert.match(GENERATOR, /4CCB2E33-D008-4362-8C39-6D366A0D087F\.png/);
+  assert.match(GENERATOR, /ICON_SIZE = 512/);
   assert.match(GENERATOR, /convert\('RGB'\)/, 'output must be flattened to RGB (no alpha)');
+  // No tile machinery at all: no teal background, no emblem crop, no card.
+  assert.doesNotMatch(GENERATOR, /BRAND_BG|EMBLEM_CROP|CARD_SIDE|rounded_rectangle|whiten_background/,
+    'generator must not build a tile or crop the emblem');
+  assert.doesNotMatch(GENERATOR, /ICON_SIZE = 180/, 'icon must not be 180x180 any more');
 });
