@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
@@ -53,7 +53,9 @@ import LiveQueueManager from '@/components/LiveQueueManager';
 import ReceiptCard from '@/components/ReceiptCard';
 import { Appointment, Clinic, ClinicService, ClinicScheduleException, AppointmentStatus, AuditLogItem, CancellationRequest } from '@/types';
 import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone, BOOKING_START_DATE } from '@/lib/rules';
-import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName, downloadRosterPdf, rosterPdfFileName } from '@/lib/printRoster';
+import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName, downloadRosterPdf, rosterPdfFileName, rosterReceiptsPdfFileName, deliverRosterFile } from '@/lib/printRoster';
+import { captureReceiptImage, createMultiReceiptPdf, loadReceiptImage, type ReceiptCapture } from '@/lib/receiptPdf';
+import { getBschLogoDataUrl } from '@/lib/logoDataUrl';
 import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
@@ -1567,10 +1569,52 @@ export default function StaffDashboardPage() {
 
   // Roster print actions menu (Ahmed 2026-12-03 22:33 EET): the user chooses
   // up front — «فتح» (open in a new window to view), «طباعة PDF» (print /
-  // save as PDF), or «تحميل كصورة» (download the roster as a PNG image).
+  // save as PDF), «تحميل كصورة» (download the roster as a PNG image), or
+  // «طباعة إيصالات الكشف» (one receipt per roster case, one multi-page
+  // PDF — Ahmed 2026-12-04 00:24 EET).
   const [rosterMenuOpen, setRosterMenuOpen] = useState(false);
   const [rosterImageBusy, setRosterImageBusy] = useState(false);
   const [rosterPdfBusy, setRosterPdfBusy] = useState(false);
+  const [rosterReceiptsBusy, setRosterReceiptsBusy] = useState(false);
+  const [rosterReceiptsProgress, setRosterReceiptsProgress] = useState<{ done: number; total: number } | null>(null);
+  // Roster header logo as a data URL (2026-12-04, Ahmed's real iPhone):
+  // Safari does not reliably load images inside the hidden
+  // `.printable-roster-sheet`, so the sheet header uses the pre-fetched
+  // data URL once loaded (plain file URL until then). The capture paths
+  // swap the clone to the data URL regardless (lib/printRoster.ts), so
+  // this state is belt-and-braces for the on-screen sheet + browser print.
+  const [rosterLogoDataUrl, setRosterLogoDataUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void getBschLogoDataUrl().then((url) => {
+      if (!cancelled && url) setRosterLogoDataUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Batch receipts staging (Ahmed 2026-12-04 00:24 EET): the batch renders
+  // ONE receipt at a time in a clipped, laid-out staging container (the
+  // same height:0/overflow:hidden trick as the roster sheet clone — the
+  // card is laid out but never painted), captures it, then swaps in the
+  // next appointment. Rendering one at a time keeps the DOM light for a
+  // full clinic day (40+ receipts) and guarantees one #printable-receipt
+  // in the staging area. The render-flush handshake below resolves the
+  // loop's promise once React has committed the new appointment — the
+  // loop awaits it before capturing, so it never captures a stale card.
+  const [batchReceiptAppointment, setBatchReceiptAppointment] = useState<Appointment | null>(null);
+  const batchStageRef = useRef<HTMLDivElement>(null);
+  const batchRenderedRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (batchReceiptAppointment && batchRenderedRef.current) {
+      const resolve = batchRenderedRef.current;
+      batchRenderedRef.current = null;
+      // One animation frame after the commit, so the DOM is laid out and
+      // the logo image has started loading before the capture waits on it.
+      requestAnimationFrame(() => resolve());
+    }
+  }, [batchReceiptAppointment]);
 
   /**
    * Builds the roster print document for the CURRENT search/filter
@@ -1580,7 +1624,7 @@ export default function StaffDashboardPage() {
    * rows always match what the user sees, and the header records the full
    * active selection.
    */
-  const buildRosterPrintDocument = (autoPrint: boolean) => {
+  const buildRosterPrintDocument = async (autoPrint: boolean) => {
     const clinicLabel =
       selectedClinic === 'ALL'
         ? 'جميع العيادات الخارجية'
@@ -1599,6 +1643,12 @@ export default function StaffDashboardPage() {
         : queueSubTab === 'PENDING'
           ? 'الحجوزات قيد المراجعة'
           : 'جميع الحالات المسجلة';
+    // Logo as a data URL when available (2026-12-04, Ahmed's real iPhone):
+    // the opened document's <img> then needs no fetch at all, so WebKit
+    // cannot drop it the way it dropped the plain /bsch-logo.jpg URL in
+    // the hidden sheet / the optimizer URL in the receipt. Falls back to
+    // the absolute file URL when the fetch failed (old behaviour).
+    const logoDataUrl = await getBschLogoDataUrl();
     return buildRosterPrintHtml(
       displayedAppointments,
       {
@@ -1608,7 +1658,7 @@ export default function StaffDashboardPage() {
         statusLabel: getRosterStatusFilterLabel(selectedStatus),
         searchQuery,
         printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-        logoUrl: `${window.location.origin}/bsch-logo.jpg`,
+        logoUrl: logoDataUrl ?? `${window.location.origin}/bsch-logo.jpg`,
       },
       { autoPrint, pdfFileName: rosterPdfFileName(selectedClinic, formatLocalDate()) },
     );
@@ -1628,8 +1678,8 @@ export default function StaffDashboardPage() {
    * mode (bare window.print() is a no-op there) and falls back to the
    * in-page print path in browser tabs.
    */
-  const openRosterWindow = (autoPrint: boolean): boolean => {
-    const html = buildRosterPrintDocument(autoPrint);
+  const openRosterWindow = async (autoPrint: boolean): Promise<boolean> => {
+    const html = await buildRosterPrintDocument(autoPrint);
     try {
       const printWindow = window.open('', '_blank');
       if (!printWindow) {
@@ -1644,9 +1694,9 @@ export default function StaffDashboardPage() {
   };
 
   /** «فتح» — open the roster in a new window to view it (toolbar inside). */
-  const handleRosterOpen = () => {
+  const handleRosterOpen = async () => {
     setRosterMenuOpen(false);
-    if (!openRosterWindow(false)) {
+    if (!(await openRosterWindow(false))) {
       if (isStandalone) {
         // Bare window.print() is a no-op in the installed PWA — say so
         // instead of silently doing nothing.
@@ -1720,6 +1770,113 @@ export default function StaffDashboardPage() {
       alert('تعذر تجهيز صورة الكشف. جرّب خيار «طباعة PDF» بدلاً من ذلك.');
     } finally {
       setRosterImageBusy(false);
+    }
+  };
+
+  /**
+   * Waits for the staged receipt's images (the header logo) to finish
+   * loading — or fail — before capture, so the capture inherits loaded
+   * image data instead of a blank frame. Same pattern as the roster
+   * sheet's `waitForSheetImages` (lib/printRoster.ts): the staging card
+   * is clipped on screen, so its logo must be awaited explicitly. A
+   * timeout caps the wait so a stalled image can never hang the batch.
+   */
+  const waitForBatchReceiptImages = async (cardElement: HTMLElement, timeoutMs = 5000): Promise<void> => {
+    const pending = Array.from(cardElement.querySelectorAll('img')).filter((img) => !img.complete);
+    if (pending.length === 0) return;
+    await new Promise<void>((resolve) => {
+      let remaining = pending.length;
+      const timer = window.setTimeout(() => resolve(), timeoutMs);
+      const oneDone = () => {
+        if (--remaining <= 0) {
+          window.clearTimeout(timer);
+          resolve();
+        }
+      };
+      pending.forEach((img) => {
+        img.addEventListener('load', oneDone, { once: true });
+        img.addEventListener('error', oneDone, { once: true });
+      });
+    });
+  };
+
+  /**
+   * «طباعة إيصالات الكشف» — print the receipts of ALL cases currently in
+   * the roster (Ahmed 2026-12-04 00:24 EET): one receipt per appointment
+   * in `displayedAppointments` (the same filtered list the roster print
+   * uses — clinic/status/date/search filters apply), in booking order,
+   * assembled into ONE multi-page PDF (one receipt per page).
+   *
+   * Each receipt is rendered with the SAME professional layout + circular
+   * logo as the single receipt: the staging card IS ReceiptCard, captured
+   * through the shared `captureReceiptImage` (compact class + 720 px
+   * capture width), then placed with the same fit-to-one-page math
+   * (`createMultiReceiptPdf`). B2 preserved automatically — ReceiptCard
+   * renders no booking reference / queue number on any receipt.
+   *
+   * Capture is SEQUENTIAL, one receipt at a time: a full clinic day can
+   * be 40+ bookings, so the loop renders, captures and releases one card
+   * per iteration (never all at once) and yields to the browser between
+   * captures, so the progress counter paints and the UI stays responsive.
+   * The menu stays OPEN during the run so the progress
+   * («جاري تجهيز الإيصالات (3/40)…») remains visible on the item; it
+   * closes on a successful share/download. Delivery follows the roster
+   * PDF path — iOS share sheet (Print / Save to Files) or a blob-URL
+   * download elsewhere, never a data: URL (window.print() is dead in the
+   * installed PWA). A cancelled share closes nothing and shows no error.
+   */
+  const handleRosterPrintAllReceipts = async () => {
+    const list = displayedAppointments;
+    if (list.length === 0 || rosterReceiptsBusy) return;
+    setRosterReceiptsBusy(true);
+    setRosterReceiptsProgress({ done: 0, total: list.length });
+    try {
+      // Arabic shaping: wait for web fonts before capturing, best-effort.
+      try {
+        await document.fonts.ready;
+      } catch {
+        // Fonts are best-effort — capture proceeds without them.
+      }
+      const captures: ReceiptCapture[] = [];
+      for (let i = 0; i < list.length; i++) {
+        const apt = list[i];
+        // Render this receipt in the staging card and wait for React to
+        // commit it before capturing — never a stale card.
+        await new Promise<void>((resolve) => {
+          batchRenderedRef.current = resolve;
+          setBatchReceiptAppointment(apt);
+        });
+        const cardElement = batchStageRef.current?.querySelector<HTMLElement>('#printable-receipt');
+        if (!cardElement) {
+          throw new Error('تعذّر تجهيز إيصال. أعد المحاولة.');
+        }
+        await waitForBatchReceiptImages(cardElement);
+        const png = await captureReceiptImage(cardElement);
+        const image = await loadReceiptImage(png);
+        if (!image.naturalWidth || !image.naturalHeight) {
+          throw new Error('تعذّر قراءة صورة إيصال.');
+        }
+        captures.push({ png, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight });
+        setRosterReceiptsProgress({ done: i + 1, total: list.length });
+        // Yield so the progress counter paints and the UI stays responsive.
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+      const blob = await createMultiReceiptPdf(captures);
+      const outcome = await deliverRosterFile(
+        new File([blob], rosterReceiptsPdfFileName(selectedClinic, formatLocalDate()), { type: 'application/pdf' }),
+        'إيصالات الكشف',
+      );
+      if (outcome === 'cancelled') {
+        // The user closed the iOS share sheet on purpose — nothing to report.
+        return;
+      }
+      setRosterMenuOpen(false);
+    } catch {
+      alert('تعذّر تجهيز ملف إيصالات الكشف. جرّب خيار «طباعة PDF» أو «تحميل كصورة» بدلاً من ذلك.');
+    } finally {
+      setBatchReceiptAppointment(null);
+      setRosterReceiptsProgress(null);
+      setRosterReceiptsBusy(false);
     }
   };
 
@@ -2158,14 +2315,15 @@ export default function StaffDashboardPage() {
                     <RefreshCw className="w-4 h-4" />
                   </button>
                   {/* Roster print actions: the user chooses up front — open,
-                      print / save as PDF, or download as an image. */}
+                      print / save as PDF, download as an image, or print
+                      all receipts of the roster cases in one PDF. */}
                   <div className="relative flex-1 sm:flex-initial">
                     <button
                       onClick={() => setRosterMenuOpen((open) => !open)}
                       aria-haspopup="menu"
                       aria-expanded={rosterMenuOpen}
                       className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#E2E8EE] text-xs font-semibold text-[#163C3A] hover:bg-slate-50 transition-colors"
-                      title="خيارات الكشف: فتح أو طباعة PDF أو تحميل كصورة"
+                      title="خيارات الكشف: فتح أو طباعة PDF أو تحميل كصورة أو طباعة إيصالات الكشف"
                     >
                       <Printer className="w-3.5 h-3.5 text-[#087F78]" />
                       <span>طباعة الكشف</span>
@@ -2185,7 +2343,8 @@ export default function StaffDashboardPage() {
                           <button
                             role="menuitem"
                             onClick={handleRosterOpen}
-                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 hover:bg-slate-50 transition-colors text-right"
+                            disabled={rosterReceiptsBusy}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
                           >
                             <Eye className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
                             <span>
@@ -2196,7 +2355,7 @@ export default function StaffDashboardPage() {
                           <button
                             role="menuitem"
                             onClick={handleRosterPrintPdf}
-                            disabled={rosterPdfBusy}
+                            disabled={rosterPdfBusy || rosterReceiptsBusy}
                             className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
                           >
                             <FileText className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
@@ -2210,7 +2369,7 @@ export default function StaffDashboardPage() {
                           <button
                             role="menuitem"
                             onClick={handleRosterDownloadImage}
-                            disabled={rosterImageBusy}
+                            disabled={rosterImageBusy || rosterReceiptsBusy}
                             className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
                           >
                             <Download className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
@@ -2219,6 +2378,26 @@ export default function StaffDashboardPage() {
                                 {rosterImageBusy ? 'جارٍ تجهيز الصورة…' : 'تحميل كصورة'}
                               </span>
                               <span className="block text-3xs text-slate-500">تنزيل الكشف كصورة PNG</span>
+                            </span>
+                          </button>
+                          <button
+                            role="menuitem"
+                            onClick={handleRosterPrintAllReceipts}
+                            disabled={rosterReceiptsBusy || displayedAppointments.length === 0}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
+                          >
+                            <Receipt className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
+                            <span>
+                              <span className="block text-xs font-bold text-[#163C3A]">
+                                {rosterReceiptsBusy && rosterReceiptsProgress
+                                  ? `جارٍ تجهيز الإيصالات (${rosterReceiptsProgress.done}/${rosterReceiptsProgress.total})…`
+                                  : 'طباعة إيصالات الكشف'}
+                              </span>
+                              <span className="block text-3xs text-slate-500">
+                                {displayedAppointments.length === 0
+                                  ? 'لا توجد حالات في الكشف الحالي'
+                                  : `إيصال لكل حالة في الكشف (${displayedAppointments.length}) — ملف PDF واحد`}
+                              </span>
                             </span>
                           </button>
                         </div>
@@ -2958,15 +3137,18 @@ export default function StaffDashboardPage() {
             {!receiptApt && !walkInSuccessReceipt && (
               <div id="printable-roster-sheet" className="hidden print:block printable-roster-sheet text-right font-sans text-black bg-white p-2">
                 {/* Official Hospital Print Header */}
-                <div className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
+                <div data-roster-header className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
                   <div className="flex items-center gap-3">
-                    <Image
-                      src="/bsch-logo.jpg"
+                    {/* The logo must stay a plain <img>: a next/image optimizer URL is exactly what html-to-image fails to re-fetch on WebKit (see lib/logoDataUrl.ts). */}
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={rosterLogoDataUrl ?? '/bsch-logo.jpg'}
                       alt="شعار مستشفى الأطفال التخصصي بالبحيرة"
                       width={56}
                       height={56}
+                      loading="eager"
+                      fetchPriority="high"
                       className="w-14 h-14 object-contain"
-                      priority
                     />
                     <div>
                       <h1 className="text-base font-black text-slate-950">مستشفى الأطفال التخصصي بالبحيرة</h1>
@@ -5093,6 +5275,24 @@ export default function StaffDashboardPage() {
             )}
             <span>{toastMessage.text}</span>
           </div>
+        </div>
+      )}
+
+      {/* Batch receipts staging — «طباعة إيصالات الكشف» (Ahmed 2026-12-04
+          00:24 EET). One ReceiptCard at a time, in a clipped but laid-out
+          container (position: fixed, height: 0, overflow: hidden — the
+          card is laid out but never painted, like the roster sheet clone).
+          The loop swaps `batchReceiptAppointment` per receipt and captures
+          `#printable-receipt` through the shared capture; the container
+          unmounts when the batch ends (finally). aria-hidden: the staging
+          card is never meant to be seen or tabbed to. */}
+      {batchReceiptAppointment && (
+        <div
+          ref={batchStageRef}
+          aria-hidden="true"
+          style={{ position: 'fixed', left: 0, top: 0, width: 794, height: 0, overflow: 'hidden', pointerEvents: 'none' }}
+        >
+          <ReceiptCard appointment={batchReceiptAppointment} />
         </div>
       )}
 
