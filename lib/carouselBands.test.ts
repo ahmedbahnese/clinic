@@ -22,7 +22,10 @@ const carousel = fs.readFileSync(path.join(root, 'components/AnnouncementCarouse
 // background showed as a solid green rectangle while images were loading.
 // This fix: the stage is measured from the VISIBLE centre card, so it hugs
 // the ACTIVE slide exactly, and carousel panels use a white background so
-// no green can ever show through (modal keeps its dark background).
+// no green can ever show through. Details-modal ad fix (2026-12-03): the
+// modal had the same letterbox in a fixed 52vh box (screenshot IMG_9672),
+// so its panel is white and ratio-driven too now — see
+// lib/carouselModalAd.test.ts.
 
 // Live slides in the below_header slot (from /api/cms/content 2026-12-03):
 // entrance photo 1024x682 (ratio 1.501) and poster 860x860 (ratio 1.0).
@@ -78,16 +81,17 @@ test('Bands 2: MediaPanel takes its aspect ratio from the image itself, on a whi
   // object-contain stays as the safety net (and carouselMobile test 3
   // requires it), but with an exact-fit panel it letterboxes nothing.
   assert.ok(carousel.includes('object-contain'), 'object-contain stays as the exact-fit safety net');
-  // Carousel panels must NOT be dark green: while an image is loading (or
-  // while the fallback ratio letterboxes the poster) the panel background
-  // is what the user sees — white is invisible against the white card,
-  // dark green is the band Ahmed kept reporting. The modal keeps its dark
-  // background exactly as before.
-  assert.ok(carousel.includes("modal ? 'bg-[#0A3D39]' : 'bg-white'"), 'carousel panels must be white, modal panels keep the dark background');
-  // The modal is explicitly out of scope: its panel keeps the old flex-1
-  // fill behaviour (no aspect-ratio style when modal).
-  assert.ok(carousel.includes('modal ? undefined : { aspectRatio'), 'the modal panel must not get the aspect-ratio style');
-  assert.ok(carousel.includes("modal ? 'relative min-h-0 flex-1' : 'relative w-full'"), 'only the modal panel stays flex-1; carousel panels are width-driven blocks');
+  // Panels must NOT be dark green in either mode: while an image is
+  // loading (or while the fallback ratio letterboxes the poster) the panel
+  // background is what the user sees — white is invisible against the
+  // white card, dark green is the band Ahmed kept reporting. The modal
+  // panel used to keep the dark background (and a fixed 52vh box), which
+  // letterboxed the photo in the modal too (screenshot IMG_9672) — the
+  // modal-ad fix (2026-12-03) made it white and ratio-driven as well.
+  assert.ok(!carousel.includes("modal ? 'bg-[#0A3D39]'"), 'no modal-conditional dark-green panel background may remain');
+  assert.ok(carousel.includes('style={{ aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}'), 'the aspect-ratio style must apply in both modes, modal included');
+  assert.ok(!carousel.includes("modal ? 'relative min-h-0 flex-1'"), 'the modal panel must not stay a flex-1 stretch fill');
+  assert.ok(carousel.includes("modal ? 'shrink-0' : ''"), 'the modal panel must be a shrink-0 block sized by its own ratio');
 });
 
 test('Bands 3: old geometry reproduces the screenshot bands; new geometry has zero band on every slide', () => {
@@ -126,10 +130,16 @@ test('Bands 4: stage re-measures on image load, resize, font load, slide change 
   assert.ok(!carousel.includes('if (!ready) return;'), 'no strip readiness gate may remain');
 });
 
-test('Bands 5: side peeks, autoplay and modal are untouched by the band fix', () => {
+test('Bands 5: side peeks and autoplay are untouched; the modal image area changed on purpose (modal-ad fix)', () => {
   assert.ok(carousel.includes('w-[52vw] sm:w-[58vw] max-w-[340px]'), 'side cards keep their PR #13 widths');
   assert.ok(carousel.includes('scale-[.84]'), 'side cards keep their 3D scale');
   assert.ok(carousel.includes('left-[-4%] sm:left-[12%]'), 'side peeks keep their PR #13 offsets');
   assert.ok(carousel.includes('intervalSeconds * 1000'), 'autoplay keeps the CMS duration');
-  assert.ok(carousel.includes('h-[52vh] max-h-[560px] min-h-[300px]'), 'the details modal keeps its PR #13 image area');
+  // The details modal image area is the ONE intentional change here: the
+  // fixed 52vh box that letterboxed the photo (screenshot IMG_9672) is
+  // gone — the modal renders the visual directly in its auto-sizing card
+  // (see lib/carouselModalAd.test.ts). Everything else about the modal
+  // (backdrop, close, nav, autoplay pause, link) is unchanged.
+  assert.ok(!carousel.includes('h-[52vh] max-h-[560px] min-h-[300px]'), 'the fixed modal image box must be gone');
+  assert.ok(carousel.includes('<CardVisual item={opened} modal />'), 'modal must render the visual directly in the auto-sizing card');
 });

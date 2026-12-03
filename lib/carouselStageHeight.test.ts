@@ -94,7 +94,14 @@ test('StageHeight 3: no dark green can show while loading or in a fallback lette
   const shownW = panelH; // 1:1 image, height-limited in a 3/2 panel
   const sideGap = (centreWidth(390) - shownW) / 2;
   assert.ok(Math.abs(sideGap - 45.5) < 0.2, `poster fallback side gap at 390px must be ~45.5px, got ${sideGap.toFixed(1)}`);
-  assert.ok(carousel.includes("modal ? 'bg-[#0A3D39]' : 'bg-white'"), 'carousel panels must be white so a loading/letterbox gap is invisible');
+  // 2026-12-03 modal-ad fix: the modal panel used to be dark green too
+  // (modal ? 'bg-[#0A3D39]' : 'bg-white'), so the modal letterboxed the
+  // photo in dark-green bands (screenshot IMG_9672). Now both modes are
+  // plain bg-white, so a loading/letterbox gap is invisible in the
+  // carousel AND in the modal — and the modal image area takes its aspect
+  // ratio from the image itself, so there is no letterbox at all.
+  assert.ok(!carousel.includes("modal ? 'bg-[#0A3D39]'"), 'no modal-conditional dark-green panel background may remain');
+  assert.ok(carousel.includes('style={{ aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}'), 'MediaPanel must size from the image ratio in both modes');
   // The no-image gradient fallback is untouched (a deliberate branded
   // placeholder when a slide has no image at all — live slides have
   // images, so it never renders here).
