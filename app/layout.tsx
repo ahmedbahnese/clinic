@@ -41,15 +41,15 @@ export const metadata: Metadata = {
       { url: '/favicon.ico' },
     ],
     shortcut: '/logo-main.png',
-    // iOS home-screen icon: a dedicated 180x180 emblem-only icon on the
-    // solid brand background. The previous value, /logo-main.png, is the
-    // full lockup (emblem + Arabic/English text + tagline) at 330x330 with
-    // no sizes attribute: at home-screen size the text is illegible, the
-    // artwork is edge-to-edge, and iOS's squircle mask clips it, so the
-    // logo never appeared as a proper app icon. See
+    // iOS home-screen icon: the full hospital logo itself, 512x512
+    // (Ahmed's own 1254x1254 image, resized — eagle + children + Arabic
+    // + English + tagline). Ahmed explicitly rejected the previous
+    // emblem-only crop on a brand-teal tile (PR #26): «من غير بلاطة خضرا
+    // ولا حاجه هي الصورة فقط» — no tile, no card, no added background of
+    // any kind; the image's own light background stays as it is. See
     // scripts/generate_apple_touch_icon.py (the PNG is binary: upload it
     // via the GitHub web UI, like the splash PNGs).
-    apple: [{ url: '/pwa/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+    apple: [{ url: '/pwa/apple-touch-icon.png', sizes: '512x512', type: 'image/png' }],
   },
   openGraph: {
     title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
