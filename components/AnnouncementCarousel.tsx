@@ -26,8 +26,19 @@ function safeLink(value?: string) {
 // floated with 42-72px of empty space above and below it (45.6px at 390px),
 // and the panel's dark-green background showed as a solid green rectangle
 // while images were still loading over 4G. Now the panel background is
-// white for carousel panels (the modal keeps its dark background), so no
-// green can ever show through — not while loading, not in a letterbox gap.
+// white for carousel panels, so no green can ever show through — not while
+// loading, not in a letterbox gap.
+// Details-modal ad fix (2026-12-03): the modal had the same disease in a
+// bigger form — a fixed 52vh-tall image box with the photo fitted by
+// object-contain inside a dark-green panel, so on Ahmed's phone the
+// entrance photo letterboxed with ~100px dark-green bands above and below
+// it (screenshot IMG_9672). Now the modal image area takes its aspect ratio
+// from the image itself exactly like the carousel panels, the panel is
+// white, and the modal card auto-sizes to its content (image + centred
+// title/details + centred button) like a polished ad — zero empty space
+// anywhere. The only dark green left in the modal is the summary bar (text
+// content, only when a slide has a summary) and the no-image gradient
+// placeholder (only when a slide has no image at all).
 const PANEL_FALLBACK_RATIO = '3 / 2';
 const PANEL_NO_IMAGE_RATIO = '16 / 10';
 
@@ -36,7 +47,7 @@ function MediaPanel({ item, modal = false, onMediaReady }: { item: DisplayAnnoun
   const [ratio, setRatio] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const showImage = hasImage && !failed;
-  return <div className={`${modal ? 'relative min-h-0 flex-1' : 'relative w-full'} overflow-hidden ${modal ? 'bg-[#0A3D39]' : 'bg-white'} ${item.image_frameless ? 'rounded-none' : modal ? 'rounded-none' : ''}`} style={modal ? undefined : { aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}>
+  return <div className={`relative w-full ${modal ? 'shrink-0' : ''} overflow-hidden bg-white ${item.image_frameless ? 'rounded-none' : modal ? 'rounded-none' : ''}`} style={{ aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}>
     {showImage && <Image src={item.image_url!} alt="" fill unoptimized onLoadingComplete={(img) => { if (img.naturalWidth > 0 && img.naturalHeight > 0) setRatio(`${img.naturalWidth} / ${img.naturalHeight}`); onMediaReady?.(); }} onError={() => { setFailed(true); onMediaReady?.(); }} className={`object-contain transition-transform duration-700 ${item.image_3d ? 'scale-[1.04]' : ''}`} style={item.image_3d ? { transform: 'perspective(1000px) rotateX(3deg) rotateY(-3deg) scale(1.04)', transformOrigin: 'center center' } : undefined} sizes={modal ? '(max-width: 640px) 92vw, 620px' : '(max-width: 640px) 78vw, 430px'} />}
     {!showImage && <div className="absolute inset-0 bg-gradient-to-br from-[#0A3D39] via-[#087F78] to-[#06302f]" />}
   </div>;
@@ -161,6 +172,6 @@ export default function AnnouncementCarousel({ config, slot }: Props) {
         {announcements.length > 1 && <div className="mt-4 flex items-center justify-center gap-2" aria-live="polite"><span className="text-xs font-bold text-[#5A6E85]">{activeIndex + 1} / {announcements.length}</span>{announcements.map((item, index) => <button key={item.id} type="button" onClick={() => setActiveIndex(index)} className={`h-2 rounded-full transition-all ${index === activeIndex ? 'w-7 bg-[#087F78]' : 'w-2 bg-[#B7DCD7]'}`} aria-label={`عرض الإعلان ${index + 1}`} />)}</div>}
       </div>
     </div>
-    {opened && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpened(null); }}><div className="relative w-full max-w-2xl" role="dialog" aria-modal="true" aria-label="تفاصيل الإعلان"><button type="button" onClick={() => setOpened(null)} className="absolute -top-12 right-0 z-10 rounded-full bg-white/10 p-2 text-white" aria-label="إغلاق"><X className="h-5 w-5" /></button><div className={`${opened.image_frameless ? 'rounded-none' : 'rounded-3xl'} max-h-[86vh] overflow-y-auto bg-white shadow-2xl`}><div className="h-[52vh] max-h-[560px] min-h-[300px]"><CardVisual item={opened} modal /></div>{(opened.details?.trim() || openedLink) && <div className="space-y-4 bg-white p-5 text-right" dir="rtl">{opened.details?.trim() && <p className="whitespace-pre-wrap text-sm leading-7 text-[#163C3A]">{opened.details.trim()}</p>}{openedLink && <div className="text-center"><a href={openedLink} target={openedLink.startsWith('/') ? undefined : '_blank'} rel="noreferrer" className="inline-flex items-center rounded-xl bg-[#087F78] px-6 py-3 text-sm font-black text-white shadow-lg">{openedLinkLabel} <ExternalLink className="mr-1 h-4 w-4" /></a></div>}</div>}</div>{announcements.length > 1 && <><button type="button" onClick={() => change(-1)} className="absolute left-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="السابق"><ChevronLeft /></button><button type="button" onClick={() => change(1)} className="absolute right-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="التالي"><ChevronRight /></button></>}</div></div>}
+    {opened && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpened(null); }}><div className="relative w-full max-w-2xl" role="dialog" aria-modal="true" aria-label="تفاصيل الإعلان"><button type="button" onClick={() => setOpened(null)} className="absolute -top-12 right-0 z-10 rounded-full bg-white/10 p-2 text-white" aria-label="إغلاق"><X className="h-5 w-5" /></button><div className={`${opened.image_frameless ? 'rounded-none' : 'rounded-3xl'} max-h-[86vh] overflow-y-auto bg-white shadow-2xl`}><CardVisual item={opened} modal />{(opened.details?.trim() || openedLink) && <div className="space-y-4 bg-white p-5 text-center" dir="rtl">{opened.details?.trim() && <p className="whitespace-pre-wrap text-sm leading-7 text-[#163C3A]">{opened.details.trim()}</p>}{openedLink && <div className="text-center"><a href={openedLink} target={openedLink.startsWith('/') ? undefined : '_blank'} rel="noreferrer" className="inline-flex items-center rounded-xl bg-[#087F78] px-6 py-3 text-sm font-black text-white shadow-lg">{openedLinkLabel} <ExternalLink className="mr-1 h-4 w-4" /></a></div>}</div>}</div>{announcements.length > 1 && <><button type="button" onClick={() => change(-1)} className="absolute left-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="السابق"><ChevronLeft /></button><button type="button" onClick={() => change(1)} className="absolute right-2 top-1/2 rounded-full bg-white p-3 text-[#087F78] shadow-xl" aria-label="التالي"><ChevronRight /></button></>}</div></div>}
   </section>;
 }
