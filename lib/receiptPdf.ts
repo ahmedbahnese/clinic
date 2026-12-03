@@ -1,4 +1,12 @@
 import { toPng } from 'html-to-image';
+import type { jsPDF } from 'jspdf';
+import {
+  getBschLogoDataUrl,
+  swapImagesToLogoDataUrl,
+  restoreLogoImages,
+  awaitSwappedImagesDecoded,
+  type LogoSwapRecord,
+} from './logoDataUrl.ts';
 
 const PDF_PAGE_WIDTH_MM = 210;
 const PDF_PAGE_HEIGHT_MM = 297;
@@ -7,13 +15,50 @@ const PDF_CONTENT_WIDTH_MM = PDF_PAGE_WIDTH_MM - PDF_MARGIN_MM * 2;
 const PDF_CONTENT_HEIGHT_MM = PDF_PAGE_HEIGHT_MM - PDF_MARGIN_MM * 2;
 const EXPORT_CAPTURE_WIDTH = 720;
 
-function loadImage(dataUrl: string): Promise<HTMLImageElement> {
+export function loadReceiptImage(dataUrl: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => reject(new Error('تعذر تجهيز صورة الإيصال لإنشاء PDF.'));
     image.src = dataUrl;
   });
+}
+
+/**
+ * Draws one captured receipt image onto the CURRENT jsPDF page, fitted
+ * to the A4 content box (scaled down only if it exceeds it, centred).
+ * Shared by the single-receipt PDF (one page by construction) and the
+ * batch receipts PDF (one receipt per page).
+ */
+function drawFittedReceiptImage(
+  pdf: jsPDF,
+  png: string,
+  image: { naturalWidth: number; naturalHeight: number },
+  alias: string,
+): void {
+  const sourcePixelsPerMm = image.naturalWidth / PDF_CONTENT_WIDTH_MM;
+  const imageWidthMm = image.naturalWidth / sourcePixelsPerMm;
+  const imageHeightMm = image.naturalHeight / sourcePixelsPerMm;
+  const scale = Math.min(
+    1,
+    PDF_CONTENT_WIDTH_MM / imageWidthMm,
+    PDF_CONTENT_HEIGHT_MM / imageHeightMm,
+  );
+  const renderedWidthMm = imageWidthMm * scale;
+  const renderedHeightMm = imageHeightMm * scale;
+  const offsetX = PDF_MARGIN_MM + (PDF_CONTENT_WIDTH_MM - renderedWidthMm) / 2;
+  const offsetY = PDF_MARGIN_MM + (PDF_CONTENT_HEIGHT_MM - renderedHeightMm) / 2;
+
+  pdf.addImage(
+    png,
+    'PNG',
+    offsetX,
+    offsetY,
+    renderedWidthMm,
+    renderedHeightMm,
+    alias,
+    'FAST',
+  );
 }
 
 /**
@@ -45,7 +90,23 @@ export async function captureReceiptImage(receiptElement: HTMLElement): Promise<
   // Compact the receipt for capture (print sizing). Removed in `finally`
   // even if the capture fails, so the on-screen receipt is never left compacted.
   receiptElement.classList.add('receipt-pdf-compact');
+  // Logo data-URL swap (2026-12-04, Ahmed's real iPhone): the header logo
+  // is a next/image optimizer URL (`/_next/image?url=…`), and html-to-image
+  // re-fetches it while embedding — on WebKit that fetch fails silently
+  // and the src is replaced with "" (the DOM <img> stays `complete`, so
+  // no wait guard can see it). Swap the logo to a pre-fetched data URL
+  // before capture — html-to-image never re-fetches a data: URL — await
+  // the decode, capture, and restore the original src in `finally`, the
+  // same toggle pattern as the compact class above. This is the shared
+  // capture, so it fixes the single receipt (PDF + downloaded PNG) AND
+  // the batch receipts (which call this same function) at once.
+  let logoSwap: LogoSwapRecord[] = [];
   try {
+    const logoDataUrl = await getBschLogoDataUrl();
+    if (logoDataUrl) {
+      logoSwap = swapImagesToLogoDataUrl(receiptElement, logoDataUrl);
+      await awaitSwappedImagesDecoded(logoSwap);
+    }
     // Measure at the capture width: the clone is rendered at 720 px
     // (two-column layout), but the live element may be phone-narrow
     // (single column, much taller). Setting and restoring the width
@@ -74,6 +135,7 @@ export async function captureReceiptImage(receiptElement: HTMLElement): Promise<
       },
     });
   } finally {
+    restoreLogoImages(logoSwap);
     receiptElement.classList.remove('receipt-pdf-compact');
   }
 }
@@ -86,7 +148,7 @@ export async function createReceiptPdf(receiptElement: HTMLElement): Promise<Blo
   // RTL layout, logo and CSS without reimplementing appointment data or
   // sending any patient details to a server.
   const png = await captureReceiptImage(receiptElement);
-  const image = await loadImage(png);
+  const image = await loadReceiptImage(png);
   if (!image.naturalWidth || !image.naturalHeight) {
     throw new Error('تعذر قراءة صورة الإيصال الناتجة.');
   }
@@ -99,33 +161,56 @@ export async function createReceiptPdf(receiptElement: HTMLElement): Promise<Blo
     compress: true,
   });
 
-  // Fit to one page: scale the single image down only if it exceeds the
-  // A4 content box, and draw it centred. The compact capture keeps the
-  // scale at/near 1 for typical receipts; the scaling guarantees one page
-  // even for very long instructions.
-  const sourcePixelsPerMm = image.naturalWidth / PDF_CONTENT_WIDTH_MM;
-  const imageWidthMm = image.naturalWidth / sourcePixelsPerMm;
-  const imageHeightMm = image.naturalHeight / sourcePixelsPerMm;
-  const scale = Math.min(
-    1,
-    PDF_CONTENT_WIDTH_MM / imageWidthMm,
-    PDF_CONTENT_HEIGHT_MM / imageHeightMm,
-  );
-  const renderedWidthMm = imageWidthMm * scale;
-  const renderedHeightMm = imageHeightMm * scale;
-  const offsetX = PDF_MARGIN_MM + (PDF_CONTENT_WIDTH_MM - renderedWidthMm) / 2;
-  const offsetY = PDF_MARGIN_MM + (PDF_CONTENT_HEIGHT_MM - renderedHeightMm) / 2;
+  drawFittedReceiptImage(pdf, png, image, 'receipt-page-0');
 
-  pdf.addImage(
-    png,
-    'PNG',
-    offsetX,
-    offsetY,
-    renderedWidthMm,
-    renderedHeightMm,
-    'receipt-page-0',
-    'FAST',
-  );
+  return pdf.output('blob');
+}
+
+/**
+ * One captured receipt, ready for the batch PDF. `naturalWidth` /
+ * `naturalHeight` come from loading the capture (see `loadReceiptImage`)
+ * — the caller measures them so this assembly stays pure and testable in
+ * Node (jsPDF ships a node build), like `rosterPdfFromImage` in
+ * lib/printRoster.ts.
+ */
+export interface ReceiptCapture {
+  png: string;
+  naturalWidth: number;
+  naturalHeight: number;
+}
+
+/**
+ * Assembles a MULTI-PAGE A4 PDF from captured receipts: one receipt per
+ * page, in the order given (the dashboard passes `displayedAppointments`
+ * order = booking order), each fitted to its page exactly like the
+ * single-receipt PDF — same professional layout, same circular logo,
+ * same fit-to-one-page placement, B2 preserved (ReceiptCard renders no
+ * booking reference / queue number, so no page carries one). The caller
+ * captures sequentially (one receipt at a time) and delivers the blob via
+ * the iOS share sheet or a blob-URL download — never a data: URL.
+ */
+export async function createMultiReceiptPdf(captures: ReceiptCapture[]): Promise<Blob> {
+  if (captures.length === 0) {
+    throw new Error('لا توجد إيصالات لإنشاء ملف PDF.');
+  }
+  const jsPdfModule = await import('jspdf');
+  const pdf = new jsPdfModule.jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  for (let i = 0; i < captures.length; i++) {
+    const { png, naturalWidth, naturalHeight } = captures[i];
+    if (!naturalWidth || !naturalHeight) {
+      throw new Error('تعذر قراءة صورة إيصال.');
+    }
+    if (i > 0) pdf.addPage('a4', 'portrait');
+    // Reuse the single-receipt placement: the image is drawn from the
+    // data URL, so only its dimensions are needed here (no DOM Image).
+    drawFittedReceiptImage(pdf, png, { naturalWidth, naturalHeight }, `receipt-page-${i}`);
+  }
 
   return pdf.output('blob');
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import Image from 'next/image';
 import {
   Printer,
   Download,
@@ -19,6 +18,7 @@ import {
 import { Appointment } from '@/types';
 import { formatArabicDate } from '@/lib/rules';
 import { createReceiptPdf, captureReceiptImage } from '@/lib/receiptPdf';
+import { getBschLogoDataUrl } from '@/lib/logoDataUrl';
 
 /**
  * Receipt print/PDF — professional full-width A4 layout (2026-12-03).
@@ -166,6 +166,26 @@ export default function ReceiptCard({
   const [exportMessage, setExportMessage] = useState('');
   const [preparedPdfUrl, setPreparedPdfUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  // Header logo as a data URL (2026-12-04, Ahmed's real iPhone): the old
+  // next/image optimizer URL (`/_next/image?url=…`) is re-fetched by
+  // html-to-image during capture and that fetch fails silently on WebKit,
+  // so the logo vanished from BOTH the downloaded image and the generated
+  // PDF (the DOM <img> stayed `complete`). A plain <img> carrying the
+  // pre-fetched data URL needs no fetch at all — in the live DOM (so the
+  // browser-print PDF shows it too) and in the capture (see the swap in
+  // lib/receiptPdf.ts, which covers the case where this state has not
+  // loaded yet). Falls back to the plain file URL when the fetch fails.
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getBschLogoDataUrl().then((url) => {
+      if (!cancelled && url) setLogoDataUrl(url);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const waitForReceiptImages = async () => {
     if (!cardRef.current) return;
@@ -355,13 +375,16 @@ export default function ReceiptCard({
         {/* Hospital Official Branding Header — full-width teal band in print */}
         <div className="receipt-print-header flex items-center justify-between pb-4 border-b border-slate-200">
           <div className="flex items-center gap-3">
-            <Image
-              src="/bsch-logo.jpg"
+            {/* The logo must stay a plain <img>: a next/image optimizer URL is exactly what html-to-image fails to re-fetch on WebKit (see lib/logoDataUrl.ts). */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={logoDataUrl ?? '/bsch-logo.jpg'}
               alt="شعار مستشفى الأطفال التخصصي بالبحيرة"
               width={52}
               height={52}
+              loading="eager"
+              fetchPriority="high"
               className="w-11 h-11 sm:w-13 sm:h-13 object-contain shrink-0"
-              priority
             />
             <div>
               <h3 className="text-sm sm:text-base font-black text-[#124E4A] leading-tight">

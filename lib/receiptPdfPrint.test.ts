@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createMultiReceiptPdf, type ReceiptCapture } from './receiptPdf.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const receiptCard = fs.readFileSync(path.join(root, 'components/ReceiptCard.tsx'), 'utf8');
@@ -154,10 +155,17 @@ test('ReceiptPdfPrint 5: receiptPdf.ts fits one page — no slice loop, compact 
   assert.ok(receiptPdf.includes("classList.add('receipt-pdf-compact')"), 'must toggle the compact class on');
   assert.ok(receiptPdf.includes("classList.remove('receipt-pdf-compact')"), 'must remove the compact class');
   assert.ok(receiptPdf.includes('finally'), 'class removal must be in a finally (removed even on capture error)');
-  // The slice loop is gone: no per-page slicing, no canvas cropping, no addPage.
-  assert.ok(!receiptPdf.includes('while (sourceY'), 'slice loop must be gone');
-  assert.ok(!receiptPdf.includes('cropImageToDataUrl'), 'slice helper must be gone');
-  assert.ok(!receiptPdf.includes('addPage'), 'no addPage — one page only');
+  // The slice loop is gone from the SINGLE-receipt path: no per-page
+  // slicing, no canvas cropping, no addPage — one page only. (The batch
+  // path, createMultiReceiptPdf, legitimately uses addPage — one per
+  // extra receipt — see test 11; the assertion is scoped to the single
+  // function, not the whole file.)
+  const singleStart = receiptPdf.indexOf('export async function createReceiptPdf');
+  const singleEnd = receiptPdf.indexOf('export async function createMultiReceiptPdf');
+  const single = receiptPdf.slice(singleStart, singleEnd === -1 ? undefined : singleEnd);
+  assert.ok(!single.includes('while (sourceY'), 'slice loop must be gone');
+  assert.ok(!single.includes('cropImageToDataUrl'), 'slice helper must be gone');
+  assert.ok(!single.includes('addPage'), 'no addPage in the single-receipt path — one page only');
   // Fit-to-one-page scaling is present.
   assert.ok(receiptPdf.includes('PDF_CONTENT_HEIGHT_MM / imageHeightMm'), 'must scale against the A4 content height');
   assert.ok(receiptPdf.includes('Math.min('), 'scale must be capped at 1');
@@ -301,10 +309,18 @@ function jpegDimensions(buffer: Buffer): { width: number; height: number } {
   throw new Error('logo JPEG has no SOF marker');
 }
 
-test('ReceiptPdfPrint 9: receipt header shows the new circular BSCH logo', () => {
-  // The header <Image> points at the new logo file, nowhere at the old one.
-  assert.ok(receiptCard.includes('src="/bsch-logo.jpg"'), 'receipt header must use /bsch-logo.jpg');
+test('ReceiptPdfPrint 9: receipt header shows the new circular BSCH logo as a data URL', () => {
+  // The header is a PLAIN <img> carrying the pre-fetched data URL — NOT
+  // next/image: the optimizer URL (`/_next/image?url=…`) is exactly what
+  // html-to-image fails to re-fetch on WebKit, so the logo vanished from
+  // the image AND the PDF on Ahmed's iPhone (2026-12-04). The plain file
+  // URL stays only as the fallback until the data URL loads.
+  assert.ok(receiptCard.includes("src={logoDataUrl ?? '/bsch-logo.jpg'}"), 'receipt header must use the data-URL logo (file URL as fallback)');
+  assert.ok(!receiptCard.includes("from 'next/image'"), 'receipt must not use next/image for the logo any more');
   assert.ok(!receiptCard.includes('/logo-main.png'), 'receipt must not reference the old logo-main.png anywhere');
+  assert.ok(receiptCard.includes("import { getBschLogoDataUrl } from '@/lib/logoDataUrl'"), 'receipt must load the cached logo data URL');
+  assert.ok(receiptCard.includes('const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null)'), 'receipt must hold the data URL in state');
+  assert.ok(receiptCard.includes('loading="eager"'), 'receipt logo must load eagerly');
   // The logo file exists in public/ and is Ahmed's image: a 338x324 JPEG.
   const logoPath = path.join(root, 'public/bsch-logo.jpg');
   assert.ok(fs.existsSync(logoPath), 'public/bsch-logo.jpg must exist');
@@ -349,4 +365,122 @@ test('ReceiptPdfPrint 10: downloaded PNG uses the same compact capture as the ge
   assert.ok(receiptCard.includes('fetch(png)'), 'image download must convert the captured data URL to a Blob');
   assert.ok(!receiptCard.includes("from 'html-to-image'"), 'ReceiptCard must not capture directly with html-to-image any more');
   assert.ok(!receiptCard.includes('toBlob(cardRef.current'), 'no raw-card toBlob capture may remain');
+});
+
+// --- Batch receipts PDF: «طباعة إيصالات الكشف» (Ahmed 2026-12-04 00:24).
+// One receipt per roster case, in booking order, assembled into ONE
+// multi-page PDF — one receipt per page, each fitted exactly like the
+// single-receipt PDF (same professional layout + circular logo, B2
+// preserved because ReceiptCard renders no reference/queue number).
+// The assembly is pure (captures in, PDF blob out) and runs in Node —
+// jsPDF ships a node build. A 1×1 px image stands in for a real capture
+// here; the real capture + order + logo are verified in the mock render.
+const ONE_PX_PNG =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+function capture(naturalWidth = 1, naturalHeight = 1): ReceiptCapture {
+  return { png: ONE_PX_PNG, naturalWidth, naturalHeight };
+}
+
+function countPages(pdfText: string): number {
+  // Each page object carries exactly one `/Type /Page`; the pages tree
+  // itself is `/Type /Pages` (plural) and must not be counted.
+  return (pdfText.match(/\/Type \/Page[^s]/g) || []).length;
+}
+
+test('ReceiptPdfPrint 11: batch receipts PDF — one page per receipt, in order, A4', async () => {
+  const blob = await createMultiReceiptPdf([capture(), capture(), capture()]);
+  assert.equal(blob.type, 'application/pdf', 'output is a PDF blob');
+  const text = Buffer.from(new Uint8Array(await blob.arrayBuffer())).toString('latin1');
+  assert.ok(text.startsWith('%PDF-'), 'output starts with the PDF header');
+  assert.equal(countPages(text), 3, 'three captures must produce exactly three pages');
+  assert.ok(/\/Count 3/.test(text), 'the pages tree must count three pages');
+  assert.ok(/MediaBox \[0 0 595\.2\d* 841\.8\d*\]/.test(text), 'every page is A4 (210 x 297 mm)');
+  assert.ok(blob.size > 1000, 'the PDF is non-trivially sized');
+
+  // One capture → one page (no extra blank page); order is the input order.
+  const one = await createMultiReceiptPdf([capture()]);
+  assert.equal(countPages(Buffer.from(new Uint8Array(await one.arrayBuffer())).toString('latin1')), 1, 'one capture must produce exactly one page');
+
+  // Each page draws its image once. (jsPDF stores the image under a
+  // generated XObject name and compresses streams, so the alias is not
+  // visible in the raw bytes — the distinct alias is pinned in source
+  // below; the page count above proves one image per page.)
+  assert.ok(
+    receiptPdf.includes('`receipt-page-${i}`'),
+    'each batch page must draw its image under a distinct alias',
+  );
+
+  // Guards: empty batch and zero-size captures are rejected, never a broken PDF.
+  await assert.rejects(() => createMultiReceiptPdf([]), /لا توجد إيصالات/, 'an empty batch must be rejected');
+  await assert.rejects(
+    () => createMultiReceiptPdf([capture(0, 0)]),
+    /تعذر قراءة صورة إيصال/,
+    'a zero-size capture must be rejected instead of producing a broken page',
+  );
+
+  // Wiring (source): the batch reuses the single-receipt placement —
+  // the same fit-to-one-page helper, one addPage per EXTRA receipt.
+  assert.ok(receiptPdf.includes('export async function createMultiReceiptPdf'), 'batch assembler must exist');
+  assert.ok(receiptPdf.includes('function drawFittedReceiptImage'), 'fit-to-one-page placement must be shared');
+  assert.ok(receiptPdf.includes("pdf.addPage('a4', 'portrait')"), 'each extra receipt starts a new A4 page');
+  assert.ok(receiptPdf.includes('drawFittedReceiptImage(pdf, png, image, \'receipt-page-0\')'), 'single path uses the shared placement');
+  assert.ok(receiptPdf.includes('drawFittedReceiptImage(pdf, png, { naturalWidth, naturalHeight }'), 'batch path uses the shared placement');
+});
+
+// --- Receipt logo on the real iPhone (Ahmed 2026-12-04 00:41 EET):
+// «الصورة وملف pdf ف الايصال الشعار برضو مظهرش» — both the downloaded
+// image AND the generated PDF showed NO logo, even though the live chunk
+// references bsch-logo.jpg and the file returns 200. Root cause (proved
+// in code + the html-to-image 1.11.13 source): ReceiptCard rendered the
+// logo through next/image, so the DOM <img> points at a Next.js optimizer
+// URL (`/_next/image?url=%2Fbsch-logo.jpg&w=…&q=75`). html-to-image
+// re-fetches every non-data: image URL while embedding it into its SVG
+// foreignObject clone, and on fetch failure it SILENTLY replaces the src
+// with an empty string (`imagePlaceholder || ""`) — the DOM <img> stays
+// `complete` the whole time, so the waitForReceiptImages guards cannot
+// see it, and the SVG-as-image WebKit loads may only contain
+// self-contained resources anyway. In Chromium the re-fetch succeeds, so
+// the mock showed the logo and the bug hid. The fix: the capture swaps
+// the logo to a pre-fetched data URL (never re-fetched), awaits the
+// decode, captures, and restores the original src in `finally`; the live
+// header itself is now a plain <img> carrying the same data URL, so the
+// browser-print PDF shows it too. The swap helpers are unit-tested in
+// lib/logoDataUrl.test.ts; these tests pin the wiring, and the mock
+// render verifies the logo is VISIBLE in all three receipt outputs.
+test('ReceiptPdfPrint 12: capture swaps the logo to a data URL and restores it', () => {
+  const helperStart = receiptPdf.indexOf('export async function captureReceiptImage');
+  const helperEnd = receiptPdf.indexOf('export async function createReceiptPdf');
+  const helper = receiptPdf.slice(helperStart, helperEnd);
+  // The swap runs BEFORE the toPng capture and restores in the same
+  // finally as the compact class — the same toggle pattern.
+  assert.ok(helper.includes('getBschLogoDataUrl()'), 'capture must fetch the cached logo data URL');
+  assert.ok(helper.includes('swapImagesToLogoDataUrl(receiptElement, logoDataUrl)'), 'capture must swap the logo imgs to the data URL');
+  assert.ok(helper.includes('awaitSwappedImagesDecoded(logoSwap)'), 'capture must await the swapped logo decode');
+  assert.ok(helper.includes('restoreLogoImages(logoSwap)'), 'capture must restore the original logo srcs');
+  assert.ok(helper.indexOf('swapImagesToLogoDataUrl') < helper.indexOf('toPng(receiptElement,'), 'the swap must happen before the capture, not after');
+  assert.ok(helper.indexOf('restoreLogoImages(logoSwap)') > helper.indexOf('toPng(receiptElement,'), 'the restore must happen after the capture');
+  assert.ok(helper.includes('} finally {'), 'restore + compact-class removal must be in a finally (even on capture error)');
+  // The swap is best-effort: when the data URL cannot load, the capture
+  // proceeds with the original src instead of failing the export.
+  assert.ok(helper.includes('if (logoDataUrl) {'), 'a missing data URL must not fail the capture');
+  assert.ok(receiptPdf.includes("from './logoDataUrl.ts'"), 'receiptPdf imports the logo helper (no new dependency)');
+  // createReceiptPdf still goes through the shared capture — so the
+  // single PDF, the downloaded PNG and the batch PDF all get the fix.
+  assert.ok(receiptPdf.includes('await captureReceiptImage(receiptElement)'), 'createReceiptPdf must use the shared capture');
+});
+
+test('ReceiptPdfPrint 13: the batch path inherits the logo fix (shared capture, no second capture)', () => {
+  // The batch (lib/receiptPdf.ts createMultiReceiptPdf + the dashboard
+  // staging loop) captures through captureReceiptImage — it must NOT
+  // grow its own capture or its own logo handling, or the two paths
+  // drift apart again.
+  assert.equal(receiptPdf.split('toPng(receiptElement,').length - 1, 1, 'there must still be exactly one toPng capture — inside captureReceiptImage');
+  assert.ok(!receiptPdf.includes('swapImagesToLogoDataUrl', receiptPdf.indexOf('export async function createMultiReceiptPdf')), 'the batch assembler must not swap logos itself');
+  const dash = fs.readFileSync(path.join(root, 'app/staff/(protected)/dashboard/page.tsx'), 'utf8');
+  assert.ok(dash.includes('await captureReceiptImage('), 'the batch staging loop must capture through the shared helper');
+  assert.ok(!dash.includes('swapImagesToLogoDataUrl'), 'the batch loop must not do its own logo swap');
+  // The staging ReceiptCard is the same component, so its header already
+  // carries the data URL once loaded (test 9) — the capture swap covers
+  // the not-yet-loaded case.
 });

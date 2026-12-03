@@ -56,7 +56,8 @@
  * inside the PWA webview, where window.print() is a no-op. So in standalone
  * mode «طباعة PDF» no longer opens a window at all: the dashboard builds
  * a REAL PDF of the roster (raster, receipt-style — `createRosterPdf`,
- * same capture + jsPDF fit-to-one-page pattern as `lib/receiptPdf.ts`)
+ * same capture + jsPDF pattern as `lib/receiptPdf.ts`, paginated so every
+ * A4 page is filled — see `rosterPdfFromImage`)
  * and delivers it via the iOS share sheet (Print / Save to Files) or a
  * blob-URL download elsewhere. The toolbar «طباعة» inside the opened
  * window does the same from inside that window, using the vendored
@@ -69,6 +70,11 @@
  */
 import { getStatusDisplay } from './rules.ts';
 import type { Appointment } from '../types/index.ts';
+import {
+  getBschLogoDataUrl,
+  swapImagesToLogoDataUrl,
+  awaitSwappedImagesDecoded,
+} from './logoDataUrl.ts';
 
 /** Arabic labels of the dashboard status filter, exactly as in its <select>. */
 export const ROSTER_STATUS_LABELS: Record<string, string> = {
@@ -242,12 +248,69 @@ const ROSTER_TOOLBAR_SCRIPT = `
       }).then(function (image) {
         var pdf = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
         var pxPerMm = image.naturalWidth / CONTENT_W_MM;
-        var wMm = image.naturalWidth / pxPerMm;
-        var hMm = image.naturalHeight / pxPerMm;
-        var scale = Math.min(1, CONTENT_W_MM / wMm, CONTENT_H_MM / hMm);
-        var rw = wMm * scale, rh = hMm * scale;
-        var x = MARGIN_MM + (CONTENT_W_MM - rw) / 2, y = MARGIN_MM + (CONTENT_H_MM - rh) / 2;
-        pdf.addImage(png, 'PNG', x, y, rw, rh, 'roster-page-0', 'FAST');
+        var totalH = image.naturalHeight / pxPerMm;
+        var pageContentPx = CONTENT_H_MM * pxPerMm;
+        // Paginated like lib/printRoster.ts (2026-12-04): every A4 page is
+        // filled top-to-bottom instead of shrinking the roster onto one
+        // small centred page. Breaks snap to the last <tr> top at or
+        // before the nominal break, so no row is ever clipped mid-row;
+        // row tops are measured on the sheet in CSS px and scaled to
+        // capture px by the capture's own width ratio. No header repeat
+        // here (the static document has no separate header capture) —
+        // page 1 carries the sheet's own header, later pages continue
+        // the table, each with a Latin-digit page number at the bottom.
+        var sheet = document.getElementById('roster-print-sheet');
+        var sheetRect = sheet.getBoundingClientRect();
+        var pxScale = sheetRect.width > 0 ? image.naturalWidth / sheetRect.width : 1;
+        var rowTops = Array.prototype.map.call(sheet.querySelectorAll('tbody tr'), function (row) {
+          return (row.getBoundingClientRect().top - sheetRect.top) * pxScale;
+        });
+        var pages = [];
+        var top = 0;
+        while (top < image.naturalHeight) {
+          var nominalBottom = top + pageContentPx;
+          if (nominalBottom >= image.naturalHeight) { pages.push({ top: top, height: image.naturalHeight - top }); break; }
+          var snapped = null;
+          rowTops.forEach(function (rowTop) {
+            if (rowTop > top + pageContentPx * 0.25 && rowTop <= nominalBottom && (snapped === null || rowTop > snapped)) snapped = rowTop;
+          });
+          var breakAt = snapped === null ? nominalBottom : snapped;
+          pages.push({ top: top, height: breakAt - top });
+          top = breakAt;
+          if (pages.length > 200) break;
+        }
+        pages.forEach(function (slice, i) {
+          if (i > 0) pdf.addPage('a4', 'portrait');
+          // One shared alias: jsPDF embeds the image ONCE and reuses it
+          // on every page, so a long roster stays ~one image in size.
+          // The page only clips at its own edge, NOT at the slice's
+          // bottom — so a break snapped up to a row top would leak the
+          // next page's first rows onto this page. Mask everything below
+          // the slice bottom (up to the image's own bottom / the content
+          // bottom) with a white rectangle, like lib/printRoster.ts.
+          var sliceTopMm = slice.top / pxPerMm;
+          var sliceHeightMm = slice.height / pxPerMm;
+          pdf.addImage(png, 'PNG', MARGIN_MM, MARGIN_MM - sliceTopMm, CONTENT_W_MM, totalH, 'roster-page', 'FAST');
+          var sliceBottomMm = MARGIN_MM + sliceHeightMm;
+          var imageBottomMm = MARGIN_MM - sliceTopMm + totalH;
+          // The mask runs 1 mm PAST the page edge (298 mm): the page
+          // clips only at its own edge, so rows below the slice would
+          // otherwise show in the bottom margin, overlapping the page
+          // number — and a mask ending exactly at the edge still lets a
+          // 1 px sliver of the next row's border through.
+          var maskBottomMm = Math.min(298, imageBottomMm);
+          if (maskBottomMm > sliceBottomMm + 0.5) {
+            pdf.setFillColor(255, 255, 255);
+            pdf.rect(MARGIN_MM, sliceBottomMm, CONTENT_W_MM, maskBottomMm - sliceBottomMm, 'F');
+          }
+          if (i > 0) {
+            pdf.setFillColor(255, 255, 255);
+            pdf.rect(MARGIN_MM, 0, CONTENT_W_MM, MARGIN_MM, 'F');
+          }
+          pdf.setFontSize(9);
+          pdf.setTextColor(100, 116, 139);
+          pdf.text((i + 1) + ' / ' + pages.length, 210 - MARGIN_MM, 297 - 6, { align: 'right' });
+        });
         var blob = pdf.output('blob');
         var fileName = sheet.getAttribute('data-pdf-filename') || 'BSCH-Roster.pdf';
         var file = new File([blob], fileName, { type: 'application/pdf' });
@@ -391,7 +454,7 @@ ${rows}
   </span>
 </div>
 <div id="roster-print-sheet" data-pdf-filename="${escapeHtml(options?.pdfFileName ?? 'BSCH-Roster.pdf')}">
-<div class="roster-header">
+<div class="roster-header" data-roster-header>
   <div class="brand">
     <img src="${escapeHtml(meta.logoUrl)}" alt="شعار مستشفى الأطفال التخصصي بالبحيرة" loading="eager">
     <div>
@@ -439,6 +502,13 @@ export function rosterPdfFileName(clinicId: string, localDate: string): string {
   return `${rosterFileStem(clinicId, localDate)}.pdf`;
 }
 
+/** File name for the batch receipts PDF, e.g. `BSCH-Receipts-ALL-2026-12-14.pdf`. */
+export function rosterReceiptsPdfFileName(clinicId: string, localDate: string): string {
+  const safeClinic = (clinicId || 'ALL').replace(/[^A-Za-z0-9_-]/g, '') || 'ALL';
+  const safeDate = (localDate || '').replace(/[^0-9-]/g, '') || 'roster';
+  return `BSCH-Receipts-${safeClinic}-${safeDate}.pdf`;
+}
+
 /**
  * Pure iOS detector — testable without a DOM. iPhone / iPad / iPod report
  * it in the user agent; iPadOS 13+ reports a desktop `MacIntel` platform
@@ -470,8 +540,12 @@ function loadImage(dataUrl: string): Promise<HTMLImageElement> {
  * lazy image in it never fetches at all — that is why the logo was
  * missing from the printed roster AND the downloaded image (2026-12-04
  * 00:06 EET); the dashboard image is now eager (`priority`, like the
- * receipt's logo) and this wait is the second half of the fix. A timeout
- * caps the wait so a stalled image can never hang a print/download.
+ * receipt's logo) and this wait is the second half of the fix. Since
+ * 2026-12-04 the PRIMARY mechanism is the data-URL swap in
+ * `withRosterSheetClone` (a data-URL img needs no fetch, so Safari's
+ * hidden-subtree non-loading cannot drop it) — this wait stays only as a
+ * fallback for any non-logo image. A timeout caps the wait so a stalled
+ * image can never hang a print/download.
  */
 function waitForSheetImages(sheetElement: HTMLElement, timeoutMs = 5000): Promise<void> {
   const images = Array.from(sheetElement.querySelectorAll('img'));
@@ -532,6 +606,20 @@ async function withRosterSheetClone<T>(
   clone.style.width = '794px';
   clone.style.maxWidth = 'none';
   clone.style.margin = '0';
+  // Logo data URL (2026-12-04, Ahmed's real iPhone): Safari does not
+  // reliably load images inside `display:none` subtrees, so the sheet's
+  // header logo — a next/image optimizer URL in the live sheet — may
+  // never fetch, and html-to-image's own re-fetch of it fails silently
+  // on WebKit (src replaced with ""). The clone's logo imgs are swapped
+  // to a pre-fetched data URL before capture, so the capture needs no
+  // network at all. The swap touches ONLY the throwaway clone (the live
+  // sheet is never mutated, so nothing needs restoring); `eager` + the
+  // wait above stay as a fallback for any non-logo image.
+  const logoDataUrl = await getBschLogoDataUrl();
+  if (logoDataUrl) {
+    const swapped = swapImagesToLogoDataUrl(clone, logoDataUrl);
+    await awaitSwappedImagesDecoded(swapped);
+  }
   wrapper.appendChild(clone);
   document.body.appendChild(wrapper);
   try {
@@ -550,7 +638,7 @@ async function withRosterSheetClone<T>(
  * instead (the blank white page from 2026-12-03 23:09 EET).
  * Returns `'shared'`, `'downloaded'` or `'cancelled'`.
  */
-async function deliverRosterFile(
+export async function deliverRosterFile(
   file: File,
   shareTitle: string,
 ): Promise<'shared' | 'downloaded' | 'cancelled'> {
@@ -589,11 +677,95 @@ async function deliverRosterFile(
 }
 
 /**
- * Assembles a ONE-PAGE A4 PDF from a roster PNG (raster — the same
+ * One page of the paginated roster PDF: the vertical slice of the captured
+ * sheet image (in capture pixels, at the image's natural resolution) that
+ * lands on that page. Pure and Node-testable — see `computeRosterPdfPages`.
+ */
+export interface RosterPdfPageSlice {
+  /** Top of the slice inside the captured image, in natural px. */
+  topPx: number;
+  /** Height of the slice, in natural px. */
+  heightPx: number;
+}
+
+/**
+ * Splits a captured roster image into A4 pages that each FILL the page
+ * (Ahmed 2026-12-04 00:41 EET: «عاوز صفحة pdf ملائمة للصفحة بشكل احترافي
+ * زي ما عملت ف الايصال» — the old fit-to-one-page assembly shrank a long
+ * roster into one small centred raster with most of the page blank).
+ *
+ * `pageContentPx` is the A4 content height (272 mm) expressed in capture
+ * px; every page draws the image at full content width, so the table
+ * spans the page exactly like the receipt's fitted image does.
+ *
+ * Page breaks SNAP to row tops: when `rowTopsPx` (the `<tr>` tops, in
+ * capture px, from the sheet) is given, a break is moved up to the last
+ * row top at or before the nominal break — so no page ever starts or ends
+ * mid-row and no row is clipped or split across pages. A break is only
+ * snapped when at least a quarter page of content precedes it (otherwise
+ * the nominal break is kept, so a page is never left near-empty).
+ *
+ * Pages after the first reserve `headerHeightPx` at the top for the
+ * repeated header strip (the sheet's own header, captured separately by
+ * `createRosterPdf`) — those pages hold that much less table, and the
+ * first page keeps the sheet's own header, so it reserves nothing.
+ */
+export function computeRosterPdfPages(
+  naturalHeight: number,
+  pageContentPx: number,
+  rowTopsPx: number[] = [],
+  headerHeightPx = 0,
+): RosterPdfPageSlice[] {
+  if (!naturalHeight || !pageContentPx || pageContentPx <= 0) {
+    throw new Error('تعذر قراءة صورة الكشف الناتجة.');
+  }
+  const pages: RosterPdfPageSlice[] = [];
+  let top = 0;
+  let pageIndex = 0;
+  while (top < naturalHeight) {
+    const contentPx =
+      pageIndex === 0 ? pageContentPx : Math.max(1, pageContentPx - headerHeightPx);
+    const nominalBottom = top + contentPx;
+    if (nominalBottom >= naturalHeight) {
+      pages.push({ topPx: top, heightPx: naturalHeight - top });
+      break;
+    }
+    const snapped = rowTopsPx
+      .filter((rowTop) => rowTop > top + contentPx * 0.25 && rowTop <= nominalBottom)
+      .sort((a, b) => b - a)[0];
+    const breakAt = snapped ?? nominalBottom;
+    pages.push({ topPx: top, heightPx: breakAt - top });
+    top = breakAt;
+    pageIndex += 1;
+    if (pages.length > 200) break; // safety: a pathological input never loops forever
+  }
+  return pages;
+}
+
+export interface RosterPdfFromImageOptions {
+  /** `<tr>` tops in capture px (see `computeRosterPdfPages`). */
+  rowTopsPx?: number[];
+  /** Repeated header strip for pages 2+ (PNG data URL from the sheet header). */
+  headerPng?: string;
+  headerNaturalWidth?: number;
+  headerNaturalHeight?: number;
+}
+
+/**
+ * Assembles a MULTI-PAGE A4 PDF from a roster PNG (raster — the same
  * approach as `lib/receiptPdf.ts`: raster output preserves the Arabic RTL
  * layout without reimplementing it or sending patient details anywhere).
- * The single image is scaled down only if it exceeds the A4 content box,
- * and drawn centred — one page by construction, even for a long roster.
+ *
+ * Each page draws the FULL image at full content width, shifted up so the
+ * page's slice lands in the content box (the page clips the rest) — so a
+ * long roster fills every page top-to-bottom instead of shrinking onto
+ * one small centred page. Page breaks snap to row tops (see
+ * `computeRosterPdfPages`), pages 2+ repeat the sheet's header strip when
+ * one is passed, and every page carries a Latin-digit page number
+ * (`1 / 3`) at the bottom — jsPDF has no Arabic shaping, so the footer
+ * text stays digits-only; the Arabic print time and signatures live in
+ * the captured image itself (header on page 1, signature footer on the
+ * last page).
  *
  * Split out of `createRosterPdf` so the assembly is testable in Node
  * (jsPDF ships a node build; the DOM capture stays in `createRosterPdf`).
@@ -602,6 +774,7 @@ export async function rosterPdfFromImage(
   png: string,
   naturalWidth: number,
   naturalHeight: number,
+  options: RosterPdfFromImageOptions = {},
 ): Promise<Blob> {
   if (!naturalWidth || !naturalHeight) {
     throw new Error('تعذر قراءة صورة الكشف الناتجة.');
@@ -613,28 +786,101 @@ export async function rosterPdfFromImage(
     format: 'a4',
     compress: true,
   });
-  const sourcePixelsPerMm = naturalWidth / ROSTER_PDF_CONTENT_WIDTH_MM;
-  const imageWidthMm = naturalWidth / sourcePixelsPerMm;
-  const imageHeightMm = naturalHeight / sourcePixelsPerMm;
-  const scale = Math.min(
-    1,
-    ROSTER_PDF_CONTENT_WIDTH_MM / imageWidthMm,
-    ROSTER_PDF_CONTENT_HEIGHT_MM / imageHeightMm,
+  const pxPerMm = naturalWidth / ROSTER_PDF_CONTENT_WIDTH_MM;
+  const totalHeightMm = naturalHeight / pxPerMm;
+  const pageContentPx = ROSTER_PDF_CONTENT_HEIGHT_MM * pxPerMm;
+  const headerHeightPx =
+    options.headerPng && options.headerNaturalWidth && options.headerNaturalHeight
+      ? (options.headerNaturalHeight * naturalWidth) / options.headerNaturalWidth
+      : 0;
+  const pages = computeRosterPdfPages(
+    naturalHeight,
+    pageContentPx,
+    options.rowTopsPx ?? [],
+    headerHeightPx,
   );
-  const renderedWidthMm = imageWidthMm * scale;
-  const renderedHeightMm = imageHeightMm * scale;
-  const offsetX = ROSTER_PDF_MARGIN_MM + (ROSTER_PDF_CONTENT_WIDTH_MM - renderedWidthMm) / 2;
-  const offsetY = ROSTER_PDF_MARGIN_MM + (ROSTER_PDF_CONTENT_HEIGHT_MM - renderedHeightMm) / 2;
-  pdf.addImage(
-    png,
-    'PNG',
-    offsetX,
-    offsetY,
-    renderedWidthMm,
-    renderedHeightMm,
-    'roster-page-0',
-    'FAST',
-  );
+  for (let i = 0; i < pages.length; i++) {
+    if (i > 0) pdf.addPage('a4', 'portrait');
+    const slice = pages[i];
+    const headerHeightMm = i === 0 ? 0 : headerHeightPx / pxPerMm;
+    const sliceTopMm = slice.topPx / pxPerMm;
+    const sliceHeightMm = slice.heightPx / pxPerMm;
+    const contentTopMm = ROSTER_PDF_MARGIN_MM + headerHeightMm;
+    // The full image is drawn once per page, shifted so the slice's top
+    // lands at the content top — the page clips the rest. But the page
+    // only clips at its own edge, NOT at the slice's bottom: a break
+    // snapped up to a row top would otherwise leak the next page's first
+    // rows onto this page (and split the row at the nominal break). So
+    // everything below the slice bottom is masked with a white rectangle
+    // (up to the image's own bottom / the content bottom, whichever
+    // comes first — the last page's image simply ends mid-page, so its
+    // mask is a no-op and the signature footer stays visible).
+    pdf.addImage(
+      png,
+      'PNG',
+      ROSTER_PDF_MARGIN_MM,
+      contentTopMm - sliceTopMm,
+      ROSTER_PDF_CONTENT_WIDTH_MM,
+      totalHeightMm,
+      'roster-page',
+      'FAST',
+    );
+    const sliceBottomMm = contentTopMm + sliceHeightMm;
+    const imageBottomMm = contentTopMm - sliceTopMm + totalHeightMm;
+    // The mask runs 1 mm PAST the page edge (298 mm), not just to it:
+    // the page clips only at its own edge, so rows below the slice would
+    // otherwise show in the bottom margin, overlapping the page number —
+    // and a mask ending exactly at the edge still lets a 1 px sliver of
+    // the next row's border through (anti-aliasing at the boundary).
+    const maskBottomMm = Math.min(ROSTER_PDF_PAGE_HEIGHT_MM + 1, imageBottomMm);
+    if (maskBottomMm > sliceBottomMm + 0.5) {
+      pdf.setFillColor(255, 255, 255);
+      pdf.rect(
+        ROSTER_PDF_MARGIN_MM,
+        sliceBottomMm,
+        ROSTER_PDF_CONTENT_WIDTH_MM,
+        maskBottomMm - sliceBottomMm,
+        'F',
+      );
+    }
+    // On pages 2+ the image also extends ABOVE the header strip, into
+    // the top margin (0..12.5 mm) — the previous page's last rows would
+    // show there. Mask that strip too (before the header is drawn).
+    if (i > 0) {
+      pdf.setFillColor(255, 255, 255);
+      pdf.rect(
+        ROSTER_PDF_MARGIN_MM,
+        0,
+        ROSTER_PDF_CONTENT_WIDTH_MM,
+        ROSTER_PDF_MARGIN_MM,
+        'F',
+      );
+    }
+    // The repeated header is drawn LAST on pages 2+ so it paints over
+    // the main image (which extends underneath it) instead of being
+    // hidden behind it. It is opaque (white background), so the rows
+    // beneath it never show through.
+    if (i > 0 && options.headerPng) {
+      pdf.addImage(
+        options.headerPng,
+        'PNG',
+        ROSTER_PDF_MARGIN_MM,
+        ROSTER_PDF_MARGIN_MM,
+        ROSTER_PDF_CONTENT_WIDTH_MM,
+        headerHeightMm,
+        'roster-header',
+        'FAST',
+      );
+    }
+    pdf.setFontSize(9);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(
+      `${i + 1} / ${pages.length}`,
+      ROSTER_PDF_PAGE_WIDTH_MM - ROSTER_PDF_MARGIN_MM,
+      ROSTER_PDF_PAGE_HEIGHT_MM - 6,
+      { align: 'right' },
+    );
+  }
   return pdf.output('blob');
 }
 
@@ -703,22 +949,65 @@ export async function downloadRosterImage(
  * window.print() is a no-op, so «طباعة PDF» generates this PDF instead
  * of opening a window). Same capture as the image download (the sheet
  * has no turn column since the 2026-12-03 23:46 EET change, so the PDF
- * has none either), assembled into one A4 page by `rosterPdfFromImage`.
+ * has none either), assembled into a MULTI-PAGE A4 PDF by
+ * `rosterPdfFromImage` (2026-12-04: every page filled top-to-bottom,
+ * breaks snapped to row tops, header repeated on pages 2+, page numbers
+ * — the old one-page fit left a long roster as a small centred raster).
+ *
+ * Before the main capture, the sheet's header strip is captured on its
+ * own (best-effort — a failure just means no repeated header) and the
+ * `<tr>` tops are measured in clone CSS px, so the assembly can repeat
+ * the header and snap page breaks without clipping a row. Both are
+ * measured on the same clone the main capture uses, so they agree with
+ * the image exactly; the CSS-px tops are scaled to capture px by the
+ * capture's own width ratio after the image loads.
  */
 export async function createRosterPdf(sheetElement: HTMLElement): Promise<Blob> {
   if (!sheetElement.isConnected) {
     throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
   }
   const { toPng } = await import('html-to-image');
-  const png = await withRosterSheetClone(sheetElement, (clone) =>
-    toPng(clone, {
+  let headerPng: string | null = null;
+  let headerNaturalWidth = 0;
+  let headerNaturalHeight = 0;
+  let rowTopsCss: number[] = [];
+  let cloneWidthCss = 0;
+  const png = await withRosterSheetClone(sheetElement, async (clone) => {
+    try {
+      const headerEl = clone.querySelector('[data-roster-header]') as HTMLElement | null;
+      if (headerEl) {
+        headerPng = await toPng(headerEl, {
+          cacheBust: true,
+          backgroundColor: '#ffffff',
+          pixelRatio: 2,
+        });
+        const headerImage = await loadImage(headerPng);
+        headerNaturalWidth = headerImage.naturalWidth;
+        headerNaturalHeight = headerImage.naturalHeight;
+      }
+    } catch {
+      headerPng = null;
+    }
+    const sheetRect = clone.getBoundingClientRect();
+    cloneWidthCss = sheetRect.width;
+    rowTopsCss = Array.from(clone.querySelectorAll('tbody tr')).map((row) => {
+      const rect = (row as HTMLElement).getBoundingClientRect();
+      return rect.top - sheetRect.top;
+    });
+    return toPng(clone, {
       cacheBust: true,
       backgroundColor: '#ffffff',
       pixelRatio: 2,
-    }),
-  );
+    });
+  });
   const image = await loadImage(png);
-  return rosterPdfFromImage(png, image.naturalWidth, image.naturalHeight);
+  const scale = cloneWidthCss > 0 ? image.naturalWidth / cloneWidthCss : 1;
+  return rosterPdfFromImage(png, image.naturalWidth, image.naturalHeight, {
+    rowTopsPx: rowTopsCss.map((top) => top * scale),
+    ...(headerPng
+      ? { headerPng, headerNaturalWidth, headerNaturalHeight }
+      : {}),
+  });
 }
 
 /**

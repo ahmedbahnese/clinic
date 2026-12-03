@@ -8,7 +8,9 @@ import {
   escapeHtml,
   rosterImageFileName,
   rosterPdfFileName,
+  rosterReceiptsPdfFileName,
   rosterPdfFromImage,
+  computeRosterPdfPages,
   createRosterPdf,
   downloadRosterPdf,
   downloadRosterImage,
@@ -213,7 +215,7 @@ test('PrintRoster 8: print CSS keeps the fallback in-page roster visible', () =>
 // print button now opens a menu with three actions, and the opened window
 // carries its own toolbar (close + print, hidden on paper).
 
-test('PrintRoster 9: the print button opens a choice menu with the three actions', () => {
+test('PrintRoster 9: the print button opens a choice menu with the four actions', () => {
   const src = read(DASH);
   assert.ok(src.includes('rosterMenuOpen'), 'menu open state exists');
   assert.ok(src.includes('aria-haspopup="menu"'), 'button announces the menu');
@@ -225,7 +227,7 @@ test('PrintRoster 9: the print button opens a choice menu with the three actions
   assert.ok(src.includes('>فتح<'), 'open choice is offered');
   assert.ok(src.includes("'طباعة PDF'"), 'print-PDF choice is offered');
   assert.ok(src.includes("'جارٍ تجهيز ملف PDF…'"), 'PDF choice shows a busy state while generating');
-  assert.ok(src.includes('disabled={rosterPdfBusy}'), 'PDF choice is disabled while generating');
+  assert.ok(src.includes('disabled={rosterPdfBusy || rosterReceiptsBusy}'), 'PDF choice is disabled while generating (and while a receipts batch runs)');
   assert.ok(src.includes("'تحميل كصورة'"), 'download-as-image choice is offered (busy-state label)');
   assert.ok(src.includes('onClick={handleRosterOpen}'), 'open choice is wired');
   assert.ok(src.includes('onClick={handleRosterPrintPdf}'), 'print-PDF choice is wired');
@@ -255,7 +257,7 @@ test('PrintRoster 10: the opened roster window has a close + print toolbar that 
     'exactly one script block (the toolbar wiring) — no user data in scripts',
   );
   assert.ok(
-    html.indexOf('<div class="roster-toolbar">') < html.indexOf('<div class="roster-header">'),
+    html.indexOf('<div class="roster-toolbar">') < html.indexOf('<div class="roster-header"'),
     'toolbar markup sits above the roster, not inside the printed sheet',
   );
 });
@@ -320,7 +322,7 @@ test('PrintRoster 12: autoPrint documents print themselves; view-only documents 
   assert.ok(view.includes('roster-toolbar'), 'toolbar still present in the view-only document');
 });
 
-test('PrintRoster 13: image capture never moves the sheet off-screen and never builds a data URL', () => {
+test('PrintRoster 13: image capture never moves the sheet off-screen and never downloads via a data: URL', () => {
   const lib = read('lib/printRoster.ts');
   assert.ok(lib.includes("await import('html-to-image')"), 'capture reuses html-to-image (no new library)');
   assert.ok(lib.includes('toBlob('), 'capture produces a Blob, not a data URL');
@@ -480,7 +482,7 @@ test('PrintRoster 16: the on-screen roster lost the turn too — cards, desktop 
 const ONE_PX_PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-test('PrintRoster 17: roster PDF — file name, one A4 page assembly, no turn column in the capture', async () => {
+test('PrintRoster 17: roster PDF — file name, paginated A4 assembly, no turn column in the capture', async () => {
   assert.equal(
     rosterPdfFileName('ALL', '2026-12-14'),
     'BSCH-Roster-ALL-2026-12-14.pdf',
@@ -518,11 +520,13 @@ test('PrintRoster 17: roster PDF — file name, one A4 page assembly, no turn co
   // The PDF is built from the roster sheet — the same sheet the image
   // download captures — which has no turn column (tests 15/16), so the
   // PDF cannot contain one either. Pin the wiring, not just the claim.
+  // (A short capture still assembles to exactly ONE page — see the 1x1
+  // assertions above; a long roster paginates — test 24.)
   const lib = read('lib/printRoster.ts');
   assert.ok(lib.includes('export async function createRosterPdf'), 'PDF builder exists');
   assert.ok(lib.includes('withRosterSheetClone'), 'PDF capture reuses the shared sheet clone');
   assert.ok(lib.includes('toPng(clone,'), 'PDF capture rasterises the clone (same as the image path)');
-  assert.ok(lib.includes('rosterPdfFromImage(png,'), 'PDF builder assembles through the shared fit-to-one-page path');
+  assert.ok(lib.includes('rosterPdfFromImage(png,'), 'PDF builder assembles through the shared paginated path');
   assert.ok(lib.includes("new File([blob], fileName, { type: 'application/pdf' })"), 'PDF is delivered as a .pdf file');
 });
 
@@ -551,7 +555,16 @@ test('PrintRoster 18: the opened window’s toolbar «طباعة» builds the PD
   assert.ok(html.includes('window.htmlToImage.toPng'), 'capture uses the vendored html-to-image');
   assert.ok(html.includes('navigator.share'), 'iOS delivery uses the native share sheet');
   assert.ok(html.includes('URL.createObjectURL'), 'non-iOS delivery uses a blob URL, never a data: URL');
-  assert.ok(html.includes('roster-page-0'), 'the PDF image is drawn once (fit-to-one-page, no slicing)');
+  // The in-window PDF paginates like the dashboard path (2026-12-04):
+  // every page is filled, breaks snap to <tr> tops, each page is numbered.
+  assert.ok(html.includes("'roster-page'"), 'every page draws the roster image under one shared alias (embedded once)');
+  assert.ok(html.includes("pdf.addPage('a4', 'portrait')"), 'extra pages are added for a long roster');
+  assert.ok(html.includes('querySelectorAll(\'tbody tr\')'), 'the in-window path measures row tops for clean breaks');
+  assert.ok(html.includes("MARGIN_MM - sliceTopMm"), 'each page shifts the image so its slice lands in the content box');
+  // A snapped break must not leak the next page's rows onto this one:
+  // the page clips only at its own edge, so the slice bottom is masked.
+  assert.ok(html.includes("pdf.rect(MARGIN_MM, sliceBottomMm"), 'the in-window path masks below the slice bottom');
+  assert.ok(html.includes("pdf.text((i + 1) + ' / ' + pages.length"), 'each page carries a page number');
   assert.ok(html.includes('format: \'a4\''), 'the in-window PDF is A4');
   assert.equal(
     html.split('<script').length - 1,
@@ -592,11 +605,11 @@ test('PrintRoster 19: dashboard-side PDF delivery — share on iOS, blob downloa
 
   const src = read(DASH);
   assert.ok(src.includes("downloadRosterPdf,"), 'dashboard imports the PDF delivery');
-  assert.ok(src.includes("rosterPdfFileName }"), 'dashboard imports the PDF file name helper');
+  assert.ok(src.includes("rosterPdfFileName,"), 'dashboard imports the PDF file name helper');
   assert.ok(src.includes('rosterPdfBusy'), 'dashboard tracks the PDF busy state');
 });
 
-test('PrintRoster 20: roster header logo is the circular BSCH logo and loads eagerly in all three outputs', () => {
+test('PrintRoster 20: roster header logo is the circular BSCH logo as a data URL in all three outputs', () => {
   const lib = read('lib/printRoster.ts');
   const src = read(DASH);
 
@@ -611,22 +624,51 @@ test('PrintRoster 20: roster header logo is the circular BSCH logo and loads eag
     lib.includes('/bsch-logo.jpg'),
     'printRoster documents the circular BSCH logo as the roster logo',
   );
-
-  // Dashboard: the document gets the circular logo's absolute URL.
+  // The opened document carries the data-URL logo verbatim when the
+  // dashboard passes one (no re-fetch inside the print window).
+  const dataMeta: RosterPrintMeta = {
+    clinicLabel: 'عيادة السمعيات',
+    dateLabel: 'الأحد، 14 ديسمبر 2026',
+    classificationLabel: 'جميع الحالات المسجلة',
+    statusLabel: 'جميع الحالات',
+    searchQuery: '',
+    printTimeLabel: '11:30 ص',
+    logoUrl: 'data:image/jpeg;base64,AAAABBBB',
+  };
+  const dataHtml = buildRosterPrintHtml(audiologyApts, dataMeta);
   assert.ok(
-    src.includes('logoUrl: `${window.location.origin}/bsch-logo.jpg`'),
-    'dashboard passes the circular BSCH logo URL to the print document',
+    dataHtml.includes('<img src="data:image/jpeg;base64,AAAABBBB"'),
+    'a data-URL logo is embedded verbatim in the print document',
+  );
+  assert.ok(!dataHtml.includes('/bsch-logo.jpg'), 'with a data URL, no file URL is needed in the document');
+
+  // Dashboard: the document gets the data URL when available, falling
+  // back to the absolute file URL when the fetch failed (old behaviour).
+  assert.ok(
+    src.includes('logoUrl: logoDataUrl ?? `${window.location.origin}/bsch-logo.jpg`'),
+    'dashboard passes the data-URL logo (file URL only as fallback) to the print document',
+  );
+  assert.ok(
+    src.includes('const logoDataUrl = await getBschLogoDataUrl()'),
+    'the document builder awaits the cached logo data URL',
+  );
+  assert.ok(
+    src.includes('const openRosterWindow = async (autoPrint: boolean): Promise<boolean>'),
+    'opening the window is async so the logo can be fetched first',
   );
 
   // Printable (on-screen) sheet: the header image is the circular logo
-  // AND eager — `priority`, like the receipt's logo. The sheet is
-  // `hidden` on screen, so a lazy image in it never fetches at all;
-  // that is why the logo was missing from print AND image (2026-12-04).
+  // as a PLAIN <img> carrying the data URL — NOT next/image: the
+  // optimizer URL is exactly what html-to-image fails to re-fetch on
+  // WebKit, and Safari does not reliably load images inside the hidden
+  // sheet at all. `eager` + fetchPriority replace the old `priority`.
   const sheetStart = src.indexOf('PRINTABLE CLINIC EXAMINATION ROSTER');
   assert.ok(sheetStart !== -1, 'printable roster sheet exists in the dashboard');
   const sheetSegment = src.slice(sheetStart, src.indexOf('كشف حضور ومواعيد المرضى اليومي', sheetStart));
-  assert.ok(sheetSegment.includes('src="/bsch-logo.jpg"'), 'printable sheet header uses the circular BSCH logo');
-  assert.ok(sheetSegment.includes('priority'), 'printable sheet header image loads eagerly (priority)');
+  assert.ok(sheetSegment.includes("src={rosterLogoDataUrl ?? '/bsch-logo.jpg'}"), 'printable sheet header uses the data-URL logo (file URL as fallback)');
+  assert.ok(sheetSegment.includes('data-roster-header'), 'sheet header is marked for the repeated-header capture');
+  assert.ok(!sheetSegment.includes('<Image'), 'sheet header no longer uses next/image (no optimizer URL)');
+  assert.ok(!sheetSegment.includes(' priority'), 'sheet header no longer uses next/image priority (fetchPriority is the plain-img eager hint, not the next/image prop)');
   assert.ok(!sheetSegment.includes('/logo-main.png'), 'printable sheet no longer uses the full lockup');
 
   // Scope: the only remaining /logo-main.png in the dashboard is the
@@ -634,15 +676,261 @@ test('PrintRoster 20: roster header logo is the circular BSCH logo and loads eag
   // roster output) — it is deliberately untouched.
   assert.strictEqual((src.match(/\/logo-main\.png/g) || []).length, 1, 'exactly one logo-main.png use remains (top header)');
 
-  // Capture (image + PDF) waits for the sheet's images before cloning,
-  // so the clone inherits loaded logo data instead of a blank frame.
+  // Capture (image + PDF) swaps the CLONE's logo imgs to the data URL
+  // before capture — the primary mechanism; the wait below stays only
+  // as a fallback for non-logo images.
   assert.ok(lib.includes('function waitForSheetImages'), 'image-wait helper exists');
   assert.ok(lib.includes('await waitForSheetImages(sheetElement)'), 'capture waits for the sheet images before cloning');
   assert.ok(lib.includes("sheetElement.querySelectorAll('img')"), 'the wait covers the sheet images');
   assert.ok(lib.includes('img.complete'), 'the wait checks image completion');
+  assert.ok(lib.includes('swapImagesToLogoDataUrl(clone, logoDataUrl)'), 'capture swaps the clone logos to the data URL');
+  assert.ok(lib.includes('awaitSwappedImagesDecoded(swapped)'), 'capture awaits the swapped logo decode');
+  assert.ok(lib.includes('getBschLogoDataUrl'), 'printRoster loads the cached logo data URL');
+  assert.ok(
+    lib.includes("import {") && lib.includes("from './logoDataUrl.ts'"),
+    'printRoster imports the logo helper (no new dependency)',
+  );
 
   // Fresh-window self-print waits for its images too (load event alone
   // does not guarantee the logo rendered before the dialog).
   assert.ok(lib.includes('document.images'), 'auto-print checks the document images');
   assert.ok(lib.includes('setTimeout(firePrint, 3000)'), 'auto-print image wait is capped so it can never hang');
+});
+
+test('PrintRoster 21: batch receipts PDF file name — BSCH-Receipts-<clinic>-<date>.pdf', () => {
+  assert.equal(
+    rosterReceiptsPdfFileName('ALL', '2026-12-14'),
+    'BSCH-Receipts-ALL-2026-12-14.pdf',
+    'receipts PDF file name carries clinic + date',
+  );
+  assert.equal(
+    rosterReceiptsPdfFileName('clinic a/x', '2026/12/14'),
+    'BSCH-Receipts-clinicax-20261214.pdf',
+    'receipts PDF file name is sanitised to a safe download name',
+  );
+  assert.equal(
+    rosterReceiptsPdfFileName('', ''),
+    'BSCH-Receipts-ALL-roster.pdf',
+    'empty inputs fall back safely',
+  );
+  // Distinct from the roster PDF name — the two downloads must never collide.
+  assert.notEqual(
+    rosterReceiptsPdfFileName('ALL', '2026-12-14'),
+    rosterPdfFileName('ALL', '2026-12-14'),
+    'receipts file name must differ from the roster file name',
+  );
+});
+
+test('PrintRoster 22: «طباعة إيصالات الكشف» — fourth menu choice, sequential batch, share/download delivery', () => {
+  const src = read(DASH);
+  const receiptPdfLib = read('lib/receiptPdf.ts');
+
+  // The menu has FOUR choices now; the fourth is the batch receipts item.
+  assert.ok(src.includes('طباعة إيصالات الكشف'), 'menu must offer «طباعة إيصالات الكشف»');
+  assert.ok(src.includes('handleRosterPrintAllReceipts'), 'batch handler must exist');
+  assert.ok(src.includes('إيصال لكل حالة في الكشف'), 'menu item must describe one receipt per roster case');
+  // The item shows live progress while the batch runs.
+  assert.ok(src.includes('جارٍ تجهيز الإيصالات'), 'menu item must show batch progress');
+  assert.ok(src.includes('rosterReceiptsProgress.done'), 'progress must count finished receipts');
+  assert.ok(src.includes('rosterReceiptsProgress.total'), 'progress must count the whole roster');
+  // Empty roster → the choice is disabled with an Arabic hint, never a broken PDF.
+  assert.ok(src.includes("displayedAppointments.length === 0"), 'batch must be disabled on an empty roster');
+  assert.ok(src.includes('لا توجد حالات في الكشف الحالي'), 'empty roster must explain itself in Arabic');
+  // The other three choices are disabled while a batch runs (no concurrent heavy jobs).
+  assert.ok(src.includes('disabled={rosterPdfBusy || rosterReceiptsBusy}'), 'roster PDF must wait while a batch runs');
+  assert.ok(src.includes('disabled={rosterImageBusy || rosterReceiptsBusy}'), 'roster image must wait while a batch runs');
+
+  // Scope = the roster itself: the same filtered displayedAppointments
+  // the roster print uses, in booking order (no re-sort, no re-fetch).
+  assert.ok(src.includes('const list = displayedAppointments;'), 'batch scope must be displayedAppointments');
+  assert.ok(src.includes('setBatchReceiptAppointment(apt)'), 'batch must stage one appointment at a time');
+
+  // Staging: ONE ReceiptCard at a time in a clipped, laid-out container
+  // (never all at once for a 40+ clinic day), with a render-flush
+  // handshake so the loop never captures a stale card.
+  assert.ok(src.includes('batchStageRef'), 'staging container ref must exist');
+  assert.ok(src.includes('batchRenderedRef'), 'render-flush handshake must exist');
+  assert.ok(src.includes("batchStageRef.current?.querySelector<HTMLElement>('#printable-receipt')"), 'capture must target the staged receipt');
+  assert.ok(src.includes('height: 0, overflow: hidden'), 'staging container must be clipped, not display:none (layout required)');
+  assert.ok(src.includes('<ReceiptCard appointment={batchReceiptAppointment} />'), 'staging must render the real ReceiptCard');
+
+  // Capture + assembly reuse the single-receipt path (same layout/logo):
+  // shared captureReceiptImage per receipt, shared multi-page assembler.
+  assert.ok(src.includes('await captureReceiptImage(cardElement)'), 'each receipt must go through the shared capture');
+  assert.ok(src.includes('await createMultiReceiptPdf(captures)'), 'batch must assemble through createMultiReceiptPdf');
+  assert.ok(src.includes('await loadReceiptImage(png)'), 'capture dimensions must be measured from the loaded image');
+  assert.ok(src.includes('waitForBatchReceiptImages(cardElement)'), 'capture must wait for the receipt logo');
+  assert.ok(receiptPdfLib.includes('export async function createMultiReceiptPdf'), 'batch assembler must exist in receiptPdf.ts');
+
+  // Sequential + responsive: the loop awaits each capture and yields to
+  // the browser between receipts so the progress paints.
+  assert.ok(src.includes('for (let i = 0; i < list.length; i++)'), 'batch must iterate sequentially');
+  assert.ok(src.includes('window.setTimeout(resolve, 0)'), 'loop must yield between captures');
+
+  // Delivery: the roster PDF's share/download helper (iOS share sheet,
+  // blob-URL download elsewhere, never a data: URL), with the receipts
+  // file name. A cancelled share is not an error.
+  assert.ok(src.includes('rosterReceiptsPdfFileName'), 'dashboard must use the receipts file name');
+  assert.ok(src.includes("deliverRosterFile("), 'batch must deliver through the shared roster delivery helper');
+  assert.ok(src.includes("type: 'application/pdf'"), 'batch file must be a PDF');
+  assert.ok(src.includes("outcome === 'cancelled'"), 'a cancelled share must not raise an error');
+  assert.ok(!src.includes('link.href = `data:'), 'batch delivery must never build a data: URL');
+
+  // The menu stays OPEN during the run so the progress remains visible;
+  // it closes only on a successful share/download.
+  assert.ok(src.includes('setRosterMenuOpen(false)'), 'menu must close after a successful batch');
+
+  // B2: the batch renders ReceiptCard itself, which never shows a booking
+  // reference / queue number (pinned by ReceiptPdfPrint test 2) — the
+  // handler must not add either: it passes the whole appointment object
+  // to the staging card and renders nothing of its own.
+  const handlerStart = src.indexOf('const handleRosterPrintAllReceipts');
+  const handlerEnd = src.indexOf('const isAdmin', handlerStart);
+  const handler = src.slice(handlerStart, handlerEnd);
+  assert.ok(!handler.includes('referenceNumber'), 'batch handler must not touch the booking reference');
+  assert.ok(!handler.includes('queueNumber'), 'batch handler must not touch the queue number');
+});
+
+// --- Professional full-page roster PDF (Ahmed 2026-12-04 00:41 EET):
+// «اشتغلت الطباعة بس عاوز صفحة pdf ملائمة للصفحة بشكل احترافي زي ما
+// عملت ف الايصال» — the old fit-to-one-page assembly shrank a long roster
+// into one small centred raster with most of the A4 page blank. The PDF
+// now paginates: every page is filled top-to-bottom at full content
+// width, breaks snap to row tops (no clipped rows), pages 2+ repeat the
+// sheet header, and every page is numbered.
+function countRosterPages(pdfText: string): number {
+  return (pdfText.match(/\/Type \/Page[^s]/g) || []).length;
+}
+
+test('PrintRoster 23: computeRosterPdfPages — full pages, breaks snap to row tops, header reserves space', () => {
+  // A short roster (3 rows, like the mock) fits on one page.
+  const short = computeRosterPdfPages(1200, 2335);
+  assert.equal(short.length, 1, 'a short capture is one page');
+  assert.deepEqual(short[0], { topPx: 0, heightPx: 1200 }, 'the single page is the whole image');
+
+  // A 45-row roster: rows ~90 px tall in capture px, header ~230 px,
+  // so the image is ~230 + 45*90 = 4280 px; a page holds 2335 px.
+  const rowTops: number[] = [];
+  for (let i = 0; i < 45; i++) rowTops.push(230 + i * 90);
+  const tall = computeRosterPdfPages(4280, 2335, rowTops);
+  assert.ok(tall.length >= 2, `a 45-row roster must paginate (got ${tall.length} pages)`);
+  // Coverage: slices are contiguous and cover the whole image.
+  let covered = 0;
+  for (const slice of tall) {
+    assert.equal(slice.topPx, covered, 'slices must be contiguous with no gap or overlap');
+    assert.ok(slice.heightPx > 0, 'no empty slice');
+    covered += slice.heightPx;
+  }
+  assert.equal(covered, 4280, 'slices must cover the whole image exactly');
+  // Every break lands exactly on a row top (or the nominal page end when
+  // no row top is near enough) — no page ever starts mid-row.
+  for (let i = 1; i < tall.length; i++) {
+    const breakAt = tall[i].topPx;
+    assert.ok(
+      rowTops.includes(breakAt) || breakAt % 2335 === 0,
+      `page ${i + 1} must start on a row top (starts at ${breakAt})`,
+    );
+  }
+  // Without row tops the breaks fall on exact page multiples.
+  const noRows = computeRosterPdfPages(5000, 2335);
+  assert.equal(noRows.length, 3, '5000 px at 2335 px/page is 3 pages');
+  assert.deepEqual(
+    noRows.map((s) => s.topPx),
+    [0, 2335, 4670],
+    'no-rows breaks are exact page multiples',
+  );
+
+  // A repeated header on pages 2+ shrinks what those pages hold — so the
+  // same image needs MORE pages with a header than without one.
+  const withHeader = computeRosterPdfPages(4280, 2335, rowTops, 200);
+  assert.ok(
+    withHeader.length >= tall.length,
+    'a repeated header must never reduce the page count',
+  );
+  assert.equal(withHeader[0].heightPx, tall[0].heightPx, 'page 1 is unaffected by the repeated header');
+
+  // Invalid inputs are rejected, never assembled into a broken PDF.
+  assert.throws(() => computeRosterPdfPages(0, 2335), /تعذر قراءة صورة الكشف/, 'zero height is rejected');
+  assert.throws(() => computeRosterPdfPages(4280, 0), /تعذر قراءة صورة الكشف/, 'zero page height is rejected');
+});
+
+test('PrintRoster 24: rosterPdfFromImage paginates a long roster — full-width pages, A4, numbered', async () => {
+  // Tall stand-in capture: 1588 px wide (the real 794 px sheet at
+  // pixelRatio 2), 5000 px tall — about a 45-row roster.
+  const rowTops: number[] = [];
+  for (let i = 0; i < 45; i++) rowTops.push(230 + i * 90);
+  const blob = await rosterPdfFromImage(ONE_PX_PNG, 1588, 5000, { rowTopsPx: rowTops });
+  assert.equal(blob.type, 'application/pdf', 'output is a PDF blob');
+  const text = Buffer.from(new Uint8Array(await blob.arrayBuffer())).toString('latin1');
+  assert.ok(text.startsWith('%PDF-'), 'output starts with the PDF header');
+  assert.equal(countRosterPages(text), 3, 'a 5000 px roster at 2335 px/page must be exactly 3 pages');
+  assert.ok(/\/Count 3/.test(text), 'the pages tree must count three pages');
+  assert.ok(/MediaBox \[0 0 595\.2\d* 841\.8\d*\]/.test(text), 'every page is A4 (210 x 297 mm)');
+
+  // A short capture is still exactly one page (no blank second page).
+  const one = await rosterPdfFromImage(ONE_PX_PNG, 1588, 1200);
+  assert.equal(
+    countRosterPages(Buffer.from(new Uint8Array(await one.arrayBuffer())).toString('latin1')),
+    1,
+    'a short roster must stay one page',
+  );
+
+  // A repeated header strip is accepted and does not change the page
+  // count for a short roster, nor break the assembly for a long one.
+  const withHeader = await rosterPdfFromImage(ONE_PX_PNG, 1588, 5000, {
+    rowTopsPx: rowTops,
+    headerPng: ONE_PX_PNG,
+    headerNaturalWidth: 1588,
+    headerNaturalHeight: 200,
+  });
+  assert.equal(
+    countRosterPages(Buffer.from(new Uint8Array(await withHeader.arrayBuffer())).toString('latin1')),
+    3,
+    'a repeated header keeps the long roster at 3 pages here',
+  );
+
+  // The assembly draws the full image once per page (negative-offset
+  // slices) with a page number — pinned in source, since jsPDF
+  // compresses the content streams.
+  const lib = read('lib/printRoster.ts');
+  assert.ok(lib.includes('computeRosterPdfPages'), 'assembly uses the shared paginator');
+  assert.ok(lib.includes("pdf.addPage('a4', 'portrait')"), 'extra pages are added for a long roster');
+  assert.ok(lib.includes('contentTopMm - sliceTopMm'), 'each page shifts the image to its slice');
+  assert.ok(lib.includes('`${i + 1} / ${pages.length}`'), 'each page carries a page number');
+  assert.ok(lib.includes("'roster-header'"), 'pages 2+ draw the repeated header strip under one shared alias');
+  // A snapped break must not leak the next page's rows onto this one:
+  // the page clips only at its own edge, so the slice bottom is masked
+  // with a white rectangle (the mock render caught the leak: rows
+  // duplicated across pages and the header hidden behind the image).
+  assert.ok(lib.includes('pdf.setFillColor(255, 255, 255)'), 'the mask is opaque white');
+  assert.ok(lib.includes("pdf.rect("), 'the slice bottom is masked with a rectangle');
+  assert.ok(lib.includes('ROSTER_PDF_PAGE_HEIGHT_MM + 1, imageBottomMm'), 'the bottom mask runs past the page edge, not just to the content bottom');
+  assert.ok(lib.includes('pdf.rect(\n        ROSTER_PDF_MARGIN_MM,\n        0,'), 'pages 2+ mask the top margin strip too');
+  // The repeated header is drawn AFTER the main image so it paints over
+  // it instead of being hidden behind it.
+  const assemblyStart = lib.indexOf('export async function rosterPdfFromImage');
+  const assembly = lib.slice(assemblyStart);
+  assert.ok(
+    assembly.indexOf("'roster-header'") > assembly.indexOf("'roster-page'"),
+    'the header strip must be drawn after the main image (paint order)',
+  );
+});
+
+test('PrintRoster 25: roster PDF builder measures rows + header for pagination (no clipped rows)', () => {
+  const lib = read('lib/printRoster.ts');
+  // createRosterPdf captures the header strip and measures <tr> tops on
+  // the SAME clone the main capture uses, then scales them to capture px.
+  assert.ok(lib.includes("clone.querySelector('[data-roster-header]')"), 'PDF builder finds the header strip by marker');
+  assert.ok(lib.includes('toPng(headerEl,'), 'the header strip is captured on its own for pages 2+');
+  assert.ok(lib.includes("clone.querySelectorAll('tbody tr')"), 'PDF builder measures the table rows');
+  assert.ok(lib.includes('rowTopsCss'), 'row tops are collected for the paginator');
+  assert.ok(lib.includes('image.naturalWidth / cloneWidthCss'), 'row tops are scaled from CSS px to capture px');
+  assert.ok(lib.includes('rowTopsPx: rowTopsCss.map'), 'the scaled row tops reach the assembly');
+  assert.ok(lib.includes('headerPng,'), 'the header capture reaches the assembly');
+  // The header strip capture is best-effort: a failure must not fail the
+  // whole PDF — it just means no repeated header.
+  const builderStart = lib.indexOf('export async function createRosterPdf');
+  const builder = lib.slice(builderStart);
+  assert.ok(builder.includes('} catch {'), 'header capture failure is swallowed (best-effort)');
+  assert.ok(builder.includes('headerPng = null'), 'a failed header capture falls back to no repeated header');
 });
