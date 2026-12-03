@@ -62,9 +62,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Cloudflare Turnstile Bot Protection (Only when provided by client)
-    if (turnstileToken && process.env.TURNSTILE_SECRET_KEY) {
-      const turnstileCheck = await verifyTurnstileToken(turnstileToken, clientIp);
+    // 4. Cloudflare Turnstile Bot Protection — required whenever the widget
+    // is live (NEXT_PUBLIC_TURNSTILE_SITE_KEY configured). Omitting the
+    // token must NOT bypass verification: verifyTurnstileToken fails closed
+    // in production when the token is missing or the secret is unconfigured.
+    // With no site key, the track page renders no widget and this block is
+    // skipped (staged behaviour). Token action must be 'track'.
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
+      const turnstileCheck = await verifyTurnstileToken(turnstileToken, clientIp, { action: 'track' });
       if (!turnstileCheck.success) {
         return NextResponse.json(
           { error: turnstileCheck.error || 'فشل التحقق الأمني من مكافحة الروبوتات.' },

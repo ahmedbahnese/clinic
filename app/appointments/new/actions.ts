@@ -43,17 +43,17 @@ export async function submitBooking(data: BookingFormData): Promise<{
     }
 
     // 1. Strict Business Logic Check: Walk-in Only services are rejected server-side
-    // (0b) Turnstile bot protection — STAGED, inactive until both keys exist.
-    // Verification runs only when NEXT_PUBLIC_TURNSTILE_SITE_KEY (widget)
-    // AND TURNSTILE_SECRET_KEY (server) are both configured in Vercel.
-    // Until then the widget renders nothing, no token is sent, and this
-    // block is skipped — booking keeps working exactly as today. Once both
-    // keys exist, a missing or invalid token rejects the booking (see
-    // lib/turnstile.ts, Security 60). A single-key state can never block
-    // legitimate bookings: site-key-only cannot be verified, secret-only
-    // has no widget to produce a token.
-    if (process.env.TURNSTILE_SECRET_KEY && process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
-      const turnstileRes = await verifyTurnstileToken(data.turnstileToken, clientIp);
+    // (0b) Turnstile bot protection — active whenever the widget is live.
+    // The gate is the SITE key (not both keys): once
+    // NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured, the widget renders and
+    // a token is expected. verifyTurnstileToken then fails closed in
+    // production if TURNSTILE_SECRET_KEY is missing, so a site-key-only
+    // state can never silently skip verification (see lib/turnstile.ts).
+    // With NO site key configured, the widget renders nothing, no token is
+    // sent, and this block is skipped — booking keeps working exactly as
+    // today (staged behaviour). The token must carry action 'booking'.
+    if (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY) {
+      const turnstileRes = await verifyTurnstileToken(data.turnstileToken, clientIp, { action: 'booking' });
       if (!turnstileRes.success) {
         return {
           success: false,
