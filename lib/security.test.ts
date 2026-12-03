@@ -2457,3 +2457,82 @@ test('Security 68: Cancellation Roles Wiring - Doctor role and general-reception
     'Doctor fetch skip must be removed'
   );
 });
+
+test('WhatsApp 1: WhatsApp ticket button is present on CONFIRMED bookings, identical to PENDING_REVIEW (desktop table + mobile card)', () => {
+  const dash = fs.readFileSync(
+    path.join(process.cwd(), 'app/staff/(protected)/dashboard/page.tsx'),
+    'utf8'
+  );
+  // Same handler, same data: 4 call sites total — pending + confirmed in each view
+  const callSites = dash.split('onClick={() => openWhatsAppTicket(apt)}').length - 1;
+  assert.equal(callSites, 4, 'WhatsApp button must exist in pending AND confirmed blocks, desktop + mobile');
+
+  // Two CONFIRMED action blocks exist (mobile card first, desktop table second).
+  // NB: the mobile receipt row also has a `{apt.status === 'CONFIRMED' && (isReceptionist ...`
+  // conditional on the same line, so split on the block form (with newline) only.
+  const confirmedBlocks = dash.split("{apt.status === 'CONFIRMED' && (\n").slice(1);
+  assert.equal(confirmedBlocks.length, 2, 'Dashboard must have exactly 2 CONFIRMED action blocks');
+
+  // Desktop: the CONFIRMED block (inside the wrapping actions container)
+  // holds the button right next to the receipt button
+  const desktopSegment = confirmedBlocks[1].split("{apt.status === '")[0];
+  assert.ok(
+    desktopSegment.includes('onClick={() => openWhatsAppTicket(apt)}'),
+    'Desktop CONFIRMED block must include the WhatsApp ticket button'
+  );
+  assert.ok(
+    desktopSegment.includes('(isReceptionist || isAdmin)'),
+    'Desktop CONFIRMED WhatsApp button keeps the receptionist/admin gate, as in pending'
+  );
+  assert.ok(
+    desktopSegment.includes('bg-emerald-600'),
+    'Desktop CONFIRMED WhatsApp button keeps the same emerald look as in pending'
+  );
+
+  // Mobile: the button sits next to «عرض الإيصال» in the receipt row (not in
+  // the CONFIRMED row, which would overflow a phone — see S1 below)
+  const mobileReceiptRow = dash.split('onClick={() => setReceiptApt(apt)}')[1].split("{apt.status === 'PENDING_REVIEW'")[0];
+  assert.ok(
+    mobileReceiptRow.includes("apt.status === 'CONFIRMED'"),
+    'Mobile receipt row must gate the WhatsApp button to CONFIRMED bookings'
+  );
+  assert.ok(
+    mobileReceiptRow.includes('onClick={() => openWhatsAppTicket(apt)}'),
+    'Mobile receipt row must include the WhatsApp ticket button next to عرض الإيصال'
+  );
+  assert.ok(
+    mobileReceiptRow.includes('(isReceptionist || isAdmin)'),
+    'Mobile receipt-row WhatsApp button keeps the receptionist/admin gate, as in pending'
+  );
+  assert.ok(
+    mobileReceiptRow.includes('bg-emerald-600'),
+    'Mobile receipt-row WhatsApp button keeps the same emerald look as in pending'
+  );
+  const mobileConfirmedSegment = confirmedBlocks[0].split("{apt.status === '")[0];
+  assert.ok(
+    !mobileConfirmedSegment.includes('openWhatsAppTicket(apt)'),
+    'Mobile CONFIRMED row must not duplicate the WhatsApp button (it lives in the receipt row)'
+  );
+
+  // S1 (full-site review 2026-12-03, BLOCKER): both CONFIRMED rows must wrap
+  // so the «إلغاء» button is never clipped by overflow-hidden on a phone
+  assert.ok(
+    mobileConfirmedSegment.includes('flex flex-wrap items-center gap-2'),
+    'Mobile CONFIRMED row must wrap (flex-wrap)'
+  );
+  assert.ok(
+    dash.includes('flex items-center justify-center gap-1.5 flex-wrap'),
+    'Desktop actions container must wrap (flex-wrap)'
+  );
+
+  // The shared handler still sends the confirmed-booking message with the
+  // same data (patient, clinic, service, date, documents, tracking link)
+  assert.ok(
+    dash.includes('حالة الحجز: تم تأكيد حجز موعدك بنجاح'),
+    'WhatsApp message must state the booking is confirmed'
+  );
+  assert.ok(
+    dash.includes("`${window.location.origin}/appointments/track?phone="),
+    'WhatsApp message must include the tracking link'
+  );
+});
