@@ -36,7 +36,7 @@ import {
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
-import TurnstileWidget from '@/components/TurnstileWidget';
+import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
 import { submitBooking } from './actions';
 import {
   normalizeAndValidateEgyptianPhone,
@@ -154,6 +154,9 @@ function NewAppointmentForm() {
   // Turnstile bot-protection token. Stays '' until the widget exists
   // (NEXT_PUBLIC_TURNSTILE_SITE_KEY configured) — see TurnstileWidget.
   const [turnstileToken, setTurnstileToken] = useState('');
+  // Tokens are single-use: reset the widget after every submission attempt
+  // so a retry gets a fresh token (a redeemed token fails siteverify).
+  const turnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [bookingToday, setBookingToday] = useState(getTodayCairoDateString());
 
@@ -463,6 +466,9 @@ function NewAppointmentForm() {
       console.error('Submission error:', err);
       setServerError('حدث خطأ في الاتصال بالخادم، يرجى إعادة المحاولة بعد قليل.');
     } finally {
+      // Fresh token for any retry (see TurnstileWidget reset()).
+      turnstileWidgetRef.current?.reset();
+      setTurnstileToken('');
       setSubmitting(false);
     }
   };
@@ -1137,6 +1143,8 @@ function NewAppointmentForm() {
                 {/* Turnstile bot protection — staged: renders nothing until
                     NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured in Vercel. */}
                 <TurnstileWidget
+                  ref={turnstileWidgetRef}
+                  action="booking"
                   onToken={setTurnstileToken}
                   onExpire={() => setTurnstileToken('')}
                 />

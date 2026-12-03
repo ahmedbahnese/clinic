@@ -32,6 +32,7 @@ import {
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
+import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
 import type { Appointment, AppointmentStatus } from '@/types';
 import { formatArabicDate } from '@/lib/rules';
 
@@ -43,6 +44,13 @@ function TrackContent() {
   const [phoneQuery, setPhoneQuery] = useState(initialPhone);
   const [refQuery, setRefQuery] = useState(initialRef);
   const [turnstileToken, setTurnstileToken] = useState('');
+  // Turnstile widget for the phone-lookup surface (action 'track'). Tokens
+  // are single-use: reset after every lookup so a retry gets a fresh token.
+  const turnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
+  // Separate widget + token for the cancel-request surface (action
+  // 'cancel-request'): a token minted for 'track' cannot verify a cancel.
+  const [cancelTurnstileToken, setCancelTurnstileToken] = useState('');
+  const cancelTurnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -106,6 +114,9 @@ function TrackContent() {
       setErrorMessage('حدث خطأ أثناء الاتصال بالخادم، يرجى المحاولة مرة أخرى');
       setAppointments([]);
     } finally {
+      // Fresh token for any retry (single-use Turnstile tokens).
+      turnstileWidgetRef.current?.reset();
+      setTurnstileToken('');
       setLoading(false);
     }
   }
@@ -151,6 +162,8 @@ function TrackContent() {
     } catch {
       setUnlockError('حدث خطأ أثناء الاتصال بالخادم');
     } finally {
+      turnstileWidgetRef.current?.reset();
+      setTurnstileToken('');
       setUnlockLoading(false);
     }
   }
@@ -172,7 +185,7 @@ function TrackContent() {
           referenceNumber: selectedAppointment?.referenceNumber,
           phoneNumber: cancelPhoneInput.trim(),
           reason: cancelReason.trim() || 'طلب إلغاء من ولي الأمر عبر بوابة المتابعة',
-          turnstileToken: turnstileToken || undefined,
+          turnstileToken: cancelTurnstileToken || undefined,
         }),
       });
       const data = await res.json();
@@ -199,6 +212,9 @@ function TrackContent() {
     } catch {
       alert('حدث خطأ أثناء إرسال طلب الإلغاء، يرجى المحاولة مرة أخرى.');
     } finally {
+      // Fresh token for any retry (single-use Turnstile tokens).
+      cancelTurnstileWidgetRef.current?.reset();
+      setCancelTurnstileToken('');
       setIsCancelling(false);
     }
   }
@@ -340,6 +356,15 @@ function TrackContent() {
               <span>{errorMessage}</span>
             </div>
           )}
+
+          {/* Turnstile bot protection — renders nothing until
+              NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured in Vercel. */}
+          <TurnstileWidget
+            ref={turnstileWidgetRef}
+            action="track"
+            onToken={setTurnstileToken}
+            onExpire={() => setTurnstileToken('')}
+          />
 
           <button
             type="submit"
@@ -568,6 +593,15 @@ function TrackContent() {
                 />
               </div>
             </div>
+
+            {/* Turnstile bot protection for the cancel request — renders
+                nothing until NEXT_PUBLIC_TURNSTILE_SITE_KEY is configured. */}
+            <TurnstileWidget
+              ref={cancelTurnstileWidgetRef}
+              action="cancel-request"
+              onToken={setCancelTurnstileToken}
+              onExpire={() => setCancelTurnstileToken('')}
+            />
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
