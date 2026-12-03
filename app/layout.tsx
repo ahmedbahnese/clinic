@@ -41,7 +41,15 @@ export const metadata: Metadata = {
       { url: '/favicon.ico' },
     ],
     shortcut: '/logo-main.png',
-    apple: '/logo-main.png',
+    // iOS home-screen icon: a dedicated 180x180 emblem-only icon on the
+    // solid brand background. The previous value, /logo-main.png, is the
+    // full lockup (emblem + Arabic/English text + tagline) at 330x330 with
+    // no sizes attribute: at home-screen size the text is illegible, the
+    // artwork is edge-to-edge, and iOS's squircle mask clips it, so the
+    // logo never appeared as a proper app icon. See
+    // scripts/generate_apple_touch_icon.py (the PNG is binary: upload it
+    // via the GitHub web UI, like the splash PNGs).
+    apple: [{ url: '/pwa/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
     title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
