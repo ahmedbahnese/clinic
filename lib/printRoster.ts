@@ -21,11 +21,22 @@
  *
  * The document built here mirrors the official on-screen printable roster
  * (`app/staff/(protected)/dashboard/page.tsx`, `.printable-roster-sheet`):
- * same header, same 7-column table, same signatures footer — and it is built
- * from the SAME array the screen list renders (`displayedAppointments`), so
- * the printed rows always match the current search/filter selection. The
- * header also records the active status filter and search query, which the
- * old in-page roster header omitted.
+ * same header, same 6-column table (no turn column — Ahmed 2026-12-03
+ * 23:46 EET: «تشيل الدور من الكشف رتبهم بترتيب الحجز بس مش عاوز صف الدور»),
+ * same signatures footer — and it is built from the SAME array the screen
+ * list renders (`displayedAppointments`), so the printed rows always match
+ * the current search/filter selection. The header also records the active
+ * status filter and search query, which the old in-page roster header
+ * omitted.
+ *
+ * ROW ORDER — booking order, by construction, not by a sort here: the
+ * booking RPC assigns `queue_number` sequentially per clinic+date
+ * (`MAX(queue_number) + 1`), the staff list API returns
+ * `appointment_date ASC, queue_number ASC`, and the dashboard's
+ * `displayedAppointments` only filters that list. This builder renders
+ * the array exactly in the order it is given, so the printed rows are in
+ * booking order as long as the caller passes `displayedAppointments`
+ * (which the dashboard does).
  *
  * The HTML is fully self-contained (inline CSS, no Tailwind, no scripts)
  * except for one small inline script that wires the on-screen toolbar (see
@@ -38,6 +49,23 @@
  * document now starts with a toolbar — «طباعة» (window.print()) and
  * «إغلاق» (window.close()) — visible on screen and hidden in print
  * (@media print: display none), so the printed page stays clean.
+ *
+ * PDF/SHARE PRINT PATH (Ahmed 2026-12-03 23:53 EET — CONFIRMED live):
+ * the print dialog never appears in the installed PWA — not the auto-print
+ * and not the toolbar «طباعة» either — because the opened window lives
+ * inside the PWA webview, where window.print() is a no-op. So in standalone
+ * mode «طباعة PDF» no longer opens a window at all: the dashboard builds
+ * a REAL PDF of the roster (raster, receipt-style — `createRosterPdf`,
+ * same capture + jsPDF fit-to-one-page pattern as `lib/receiptPdf.ts`)
+ * and delivers it via the iOS share sheet (Print / Save to Files) or a
+ * blob-URL download elsewhere. The toolbar «طباعة» inside the opened
+ * window does the same from inside that window, using the vendored
+ * libraries in `public/vendor/` (loaded lazily on click — the static
+ * document cannot use the dashboard's bundled imports). «تحميل كصورة»
+ * is untouched (it works — confirmed live the same evening).
+ * The PDF renders the roster WITHOUT the turn column (Ahmed 2026-12-03
+ * 23:46 EET) — the capture source is the roster sheet, which has no
+ * turn column since this change.
  */
 import { getStatusDisplay } from './rules.ts';
 import type { Appointment } from '../types/index.ts';
@@ -71,7 +99,9 @@ export interface RosterPrintMeta {
   searchQuery: string;
   /** e.g. '05:41 م' — local time at the moment of printing. */
   printTimeLabel: string;
-  /** Absolute URL of the hospital logo (same-origin /logo-main.png). */
+  /** Absolute URL of the hospital logo (same-origin /bsch-logo.jpg — the
+   * circular BSCH logo; /logo-main.png is the full lockup, illegible at
+   * 56×56). */
   logoUrl: string;
 }
 
@@ -120,16 +150,121 @@ const PRINT_CSS = `
 `;
 
 /**
- * Small inline script for the on-screen toolbar. Constant string — no user
- * data is ever interpolated into it. `window.close()` only closes windows
- * opened by script (which is exactly how this document is opened); if the
- * browser refuses, the user closes the tab manually.
+ * A4 geometry for the roster PDF (same as `lib/receiptPdf.ts`): one
+ * portrait page, 12.5 mm margins. Shared by the dashboard PDF assembly
+ * (`rosterPdfFromImage`) and the opened window's toolbar script (the
+ * values are interpolated into that script string below).
+ */
+const ROSTER_PDF_PAGE_WIDTH_MM = 210;
+const ROSTER_PDF_PAGE_HEIGHT_MM = 297;
+const ROSTER_PDF_MARGIN_MM = 12.5;
+const ROSTER_PDF_CONTENT_WIDTH_MM = ROSTER_PDF_PAGE_WIDTH_MM - ROSTER_PDF_MARGIN_MM * 2;
+const ROSTER_PDF_CONTENT_HEIGHT_MM = ROSTER_PDF_PAGE_HEIGHT_MM - ROSTER_PDF_MARGIN_MM * 2;
+
+/**
+ * Toolbar wiring + in-window PDF path. The toolbar «طباعة» button builds
+ * a real PDF of the roster inside the opened window itself (see the module
+ * doc comment): window.print() is a no-op when the window lives in the
+ * PWA webview, so printing goes through a raster PDF + share/download —
+ * the same path the dashboard uses (`createRosterPdf` /
+ * `downloadRosterPdf`), reimplemented here because this static document
+ * cannot use the dashboard's bundled imports. The libraries live in
+ * `public/vendor/` and load lazily, only when the button is pressed; if
+ * they fail to load, the button falls back to window.print() (which still
+ * works when the window is a real Safari/Chrome tab).
+ *
+ * Constant string — no user data is ever interpolated into it. The file
+ * name comes from the sheet's `data-pdf-filename` attribute, set by the
+ * dashboard from `rosterPdfFileName(...)`.
  */
 const ROSTER_TOOLBAR_SCRIPT = `
 (function () {
+  var CONTENT_W_MM = ${ROSTER_PDF_CONTENT_WIDTH_MM};
+  var CONTENT_H_MM = ${ROSTER_PDF_CONTENT_HEIGHT_MM};
+  var MARGIN_MM = ${ROSTER_PDF_MARGIN_MM};
+  function loadVendorScript(src) {
+    return new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = function () { resolve(); };
+      s.onerror = function () { reject(new Error('vendor script failed: ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+  function downloadViaAnchor(file) {
+    var url = URL.createObjectURL(file);
+    var link = document.createElement('a');
+    link.download = file.name;
+    link.href = url;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
+    return 'downloaded';
+  }
+  function deliverPdfFile(file) {
+    var ua = navigator.userAgent || '';
+    var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isIOS) {
+      try {
+        if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+          return navigator.share({ files: [file], title: 'كشف العيادة اليومي' }).then(
+            function () { return 'shared'; },
+            function (error) {
+              if (error && error.name === 'AbortError') return 'cancelled';
+              return downloadViaAnchor(file);
+            }
+          );
+        }
+      } catch (e) { /* fall through to the anchor download */ }
+    }
+    return Promise.resolve(downloadViaAnchor(file));
+  }
+  function downloadRosterPdfFromWindow() {
+    var sheet = document.getElementById('roster-print-sheet');
+    if (!sheet) { window.print(); return; }
+    function ensureLibs() {
+      if (window.jspdf && window.htmlToImage) return Promise.resolve();
+      return loadVendorScript('/vendor/jspdf.umd.min.js').then(function () {
+        return loadVendorScript('/vendor/html-to-image.js');
+      });
+    }
+    function capture() {
+      return window.htmlToImage.toPng(sheet, { cacheBust: true, backgroundColor: '#ffffff', pixelRatio: 2 });
+    }
+    function build(png) {
+      return new Promise(function (resolve, reject) {
+        var image = new Image();
+        image.onload = function () { resolve(image); };
+        image.onerror = function () { reject(new Error('roster image failed')); };
+        image.src = png;
+      }).then(function (image) {
+        var pdf = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+        var pxPerMm = image.naturalWidth / CONTENT_W_MM;
+        var wMm = image.naturalWidth / pxPerMm;
+        var hMm = image.naturalHeight / pxPerMm;
+        var scale = Math.min(1, CONTENT_W_MM / wMm, CONTENT_H_MM / hMm);
+        var rw = wMm * scale, rh = hMm * scale;
+        var x = MARGIN_MM + (CONTENT_W_MM - rw) / 2, y = MARGIN_MM + (CONTENT_H_MM - rh) / 2;
+        pdf.addImage(png, 'PNG', x, y, rw, rh, 'roster-page-0', 'FAST');
+        var blob = pdf.output('blob');
+        var fileName = sheet.getAttribute('data-pdf-filename') || 'BSCH-Roster.pdf';
+        var file = new File([blob], fileName, { type: 'application/pdf' });
+        return deliverPdfFile(file);
+      });
+    }
+    function run() {
+      if (document.fonts && document.fonts.ready) {
+        return document.fonts.ready.catch(function () {}).then(capture).then(build);
+      }
+      return capture().then(build);
+    }
+    ensureLibs().then(run).catch(function () { window.print(); });
+  }
   var printBtn = document.querySelector('[data-roster-action="print"]');
   var closeBtn = document.querySelector('[data-roster-action="close"]');
-  if (printBtn) printBtn.addEventListener('click', function () { window.print(); });
+  if (printBtn) printBtn.addEventListener('click', function () { downloadRosterPdfFromWindow(); });
   if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
 })();
 `;
@@ -148,10 +283,30 @@ const ROSTER_TOOLBAR_SCRIPT = `
 const ROSTER_AUTOPRINT_SCRIPT = `
 (function () {
   var printed = false;
+  var printFired = false;
+  function firePrint() {
+    if (printFired) return;
+    printFired = true;
+    setTimeout(function () { window.print(); }, 300);
+  }
   function doPrint() {
     if (printed) return;
     printed = true;
-    setTimeout(function () { window.print(); }, 300);
+    // Wait for the header logo (and any other image) to finish loading
+    // so the printout never renders before it — the logo was missing
+    // from printed rosters (2026-12-04 00:06 EET) because the sheet's
+    // image was lazy and never fetched. A 3s cap so a stalled image
+    // can never hang the dialog.
+    var imgs = Array.prototype.slice.call(document.images || []);
+    var pending = imgs.filter(function (img) { return !img.complete; });
+    if (pending.length === 0) { firePrint(); return; }
+    var remaining = pending.length;
+    function oneDone() { if (--remaining <= 0) firePrint(); }
+    pending.forEach(function (img) {
+      img.addEventListener('load', oneDone, { once: true });
+      img.addEventListener('error', oneDone, { once: true });
+    });
+    setTimeout(firePrint, 3000);
   }
   if (document.readyState === 'complete') doPrint();
   else window.addEventListener('load', doPrint);
@@ -167,18 +322,26 @@ const ROSTER_AUTOPRINT_SCRIPT = `
  * `options.autoPrint` — when true, the document prints itself shortly
  * after loading («طباعة PDF» in standalone mode). When false or omitted
  * the window just stays open to view («فتح»).
+ *
+ * `options.pdfFileName` — the file name the toolbar «طباعة» button uses
+ * for the PDF it builds inside this window (see ROSTER_TOOLBAR_SCRIPT);
+ * defaults to `BSCH-Roster.pdf` when omitted. The dashboard passes
+ * `rosterPdfFileName(selectedClinic, date)` so the name carries the
+ * clinic + date, like the image download.
+ *
+ * The roster content (header + table + signatures footer) is wrapped in
+ * `#roster-print-sheet` — the capture target for the toolbar's PDF path
+ * (the toolbar itself stays outside it, so it never appears in the PDF).
  */
 export function buildRosterPrintHtml(
   appointments: Appointment[],
   meta: RosterPrintMeta,
-  options?: { autoPrint?: boolean },
+  options?: { autoPrint?: boolean; pdfFileName?: string },
 ): string {
   const rows = appointments
-    .map((apt, idx) => {
-      const queue = `#${apt.queueNumber || idx + 1}`;
+    .map((apt) => {
       const statusLabel = getStatusDisplay(apt.status).label;
       return `<tr>
-        <td class="c"><strong>${escapeHtml(queue)}</strong></td>
         <td><strong>${escapeHtml(apt.patientName)}</strong></td>
         <td class="c">${escapeHtml(apt.patientAge || '—')}</td>
         <td class="c" dir="ltr">${escapeHtml(apt.phoneNumber || '—')}</td>
@@ -198,7 +361,6 @@ export function buildRosterPrintHtml(
       : `<table class="roster-table">
       <thead>
         <tr>
-          <th class="c" style="width:56px;">م / الدور</th>
           <th>اسم الطفل / المريض</th>
           <th class="c" style="width:64px;">السن</th>
           <th class="c" style="width:112px;">رقم الهاتف</th>
@@ -228,9 +390,10 @@ ${rows}
     <button type="button" data-roster-action="close">إغلاق</button>
   </span>
 </div>
+<div id="roster-print-sheet" data-pdf-filename="${escapeHtml(options?.pdfFileName ?? 'BSCH-Roster.pdf')}">
 <div class="roster-header">
   <div class="brand">
-    <img src="${escapeHtml(meta.logoUrl)}" alt="شعار مستشفى الأطفال التخصصي بالبحيرة">
+    <img src="${escapeHtml(meta.logoUrl)}" alt="شعار مستشفى الأطفال التخصصي بالبحيرة" loading="eager">
     <div>
       <h1>مستشفى الأطفال التخصصي بالبحيرة</h1>
       <p class="sub">مديرية الشؤون الصحية بمحافظة البحيرة • إدارة العيادات الخارجية</p>
@@ -253,16 +416,27 @@ ${tableOrEmpty}
   <div><span style="display:block;font-weight:700;color:#1e293b;">خاتم العيادات الخارجية</span><div class="stamp"></div></div>
 </div>
 <div class="address">أبو حمص – دمسنا – محافظة البحيرة • مستشفى الأطفال التخصصي</div>
+</div>
 <script>${ROSTER_TOOLBAR_SCRIPT}${options?.autoPrint ? ROSTER_AUTOPRINT_SCRIPT : ''}</script>
 </body>
 </html>`;
 }
 
-/** File name for the roster image download, e.g. `BSCH-Roster-ALL-2026-12-14.png`. */
-export function rosterImageFileName(clinicId: string, localDate: string): string {
+/** Shared `BSCH-Roster-<clinic>-<date>` stem for the roster downloads. */
+function rosterFileStem(clinicId: string, localDate: string): string {
   const safeClinic = (clinicId || 'ALL').replace(/[^A-Za-z0-9_-]/g, '') || 'ALL';
   const safeDate = (localDate || '').replace(/[^0-9-]/g, '') || 'roster';
-  return `BSCH-Roster-${safeClinic}-${safeDate}.png`;
+  return `BSCH-Roster-${safeClinic}-${safeDate}`;
+}
+
+/** File name for the roster image download, e.g. `BSCH-Roster-ALL-2026-12-14.png`. */
+export function rosterImageFileName(clinicId: string, localDate: string): string {
+  return `${rosterFileStem(clinicId, localDate)}.png`;
+}
+
+/** File name for the roster PDF download, e.g. `BSCH-Roster-ALL-2026-12-14.pdf`. */
+export function rosterPdfFileName(clinicId: string, localDate: string): string {
+  return `${rosterFileStem(clinicId, localDate)}.pdf`;
 }
 
 /**
@@ -278,6 +452,190 @@ export function isIOSDevice(
 ): boolean {
   if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
   return platform === 'MacIntel' && maxTouchPoints > 1;
+}
+
+function loadImage(dataUrl: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('تعذر تجهيز صورة الكشف لإنشاء PDF.'));
+    image.src = dataUrl;
+  });
+}
+
+/**
+ * Waits for the roster sheet's images (the header logo) to finish
+ * loading — or fail — before capture, so the clone inherits loaded image
+ * data instead of a blank frame. The sheet is `hidden` on screen, so a
+ * lazy image in it never fetches at all — that is why the logo was
+ * missing from the printed roster AND the downloaded image (2026-12-04
+ * 00:06 EET); the dashboard image is now eager (`priority`, like the
+ * receipt's logo) and this wait is the second half of the fix. A timeout
+ * caps the wait so a stalled image can never hang a print/download.
+ */
+function waitForSheetImages(sheetElement: HTMLElement, timeoutMs = 5000): Promise<void> {
+  const images = Array.from(sheetElement.querySelectorAll('img'));
+  const pending = images.filter((img) => !img.complete);
+  if (pending.length === 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let remaining = pending.length;
+    const timer = window.setTimeout(() => resolve(), timeoutMs);
+    const oneDone = () => {
+      if (--remaining <= 0) {
+        window.clearTimeout(timer);
+        resolve();
+      }
+    };
+    pending.forEach((img) => {
+      img.addEventListener('load', oneDone, { once: true });
+      img.addEventListener('error', oneDone, { once: true });
+    });
+  });
+}
+
+/**
+ * Runs `run` against a layout-ready clone of the roster sheet. The sheet
+ * is `hidden` on screen (print-only), so it is cloned into a temporary
+ * wrapper that is attached and laid out but clipped visually
+ * (`height: 0; overflow: hidden`) — the wrapper's clipping only hides the
+ * on-screen painting; html-to-image clones the node standalone, so the
+ * clone stays `position: static` in normal flow, inside the foreignObject
+ * viewport. The live sheet's inline styles are never touched (no flash,
+ * no restore bugs) and the sheet is never moved off-screen (the old
+ * `left: -10000px` trick produced a blank white PNG — see the
+ * `downloadRosterImage` comment below). The wrapper is removed in
+ * `finally`, even when capture fails. Shared by the image download and
+ * the PDF generation so both capture exactly the same sheet.
+ */
+async function withRosterSheetClone<T>(
+  sheetElement: HTMLElement,
+  run: (clone: HTMLElement) => Promise<T>,
+): Promise<T> {
+  if (!sheetElement.isConnected) {
+    throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
+  }
+  // Arabic shaping: wait for web fonts before capturing, best-effort.
+  try {
+    await document.fonts.ready;
+  } catch {
+    // Fonts are best-effort — capture proceeds without them.
+  }
+  // Header logo: the sheet is hidden on screen, so wait for its images
+  // to complete before cloning (see `waitForSheetImages`).
+  await waitForSheetImages(sheetElement);
+  const wrapper = document.createElement('div');
+  wrapper.setAttribute('aria-hidden', 'true');
+  wrapper.style.cssText =
+    'position:fixed;left:0;top:0;width:794px;height:0;overflow:hidden;pointer-events:none;';
+  const clone = sheetElement.cloneNode(true) as HTMLElement;
+  clone.style.display = 'block';
+  clone.style.width = '794px';
+  clone.style.maxWidth = 'none';
+  clone.style.margin = '0';
+  wrapper.appendChild(clone);
+  document.body.appendChild(wrapper);
+  try {
+    return await run(clone);
+  } finally {
+    wrapper.remove();
+  }
+}
+
+/**
+ * Delivers a generated roster file — the same delivery for the PNG image
+ * and the PDF: the native share sheet on iOS (`navigator.share({ files })`,
+ * user-cancel returns `'cancelled'`) and a blob-URL anchor download
+ * everywhere else. NEVER a data: URL — WebKit ignores the `download`
+ * attribute for data: URLs (opaque origin) and navigates to the file
+ * instead (the blank white page from 2026-12-03 23:09 EET).
+ * Returns `'shared'`, `'downloaded'` or `'cancelled'`.
+ */
+async function deliverRosterFile(
+  file: File,
+  shareTitle: string,
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  if (isIOSDevice()) {
+    let canShareFiles = false;
+    try {
+      canShareFiles =
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] });
+    } catch {
+      canShareFiles = false;
+    }
+    if (canShareFiles) {
+      try {
+        await navigator.share({ files: [file], title: shareTitle });
+        return 'shared';
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return 'cancelled';
+        }
+        // Any other share error falls through to the anchor download.
+      }
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.download = file.name;
+  link.href = url;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'downloaded';
+}
+
+/**
+ * Assembles a ONE-PAGE A4 PDF from a roster PNG (raster — the same
+ * approach as `lib/receiptPdf.ts`: raster output preserves the Arabic RTL
+ * layout without reimplementing it or sending patient details anywhere).
+ * The single image is scaled down only if it exceeds the A4 content box,
+ * and drawn centred — one page by construction, even for a long roster.
+ *
+ * Split out of `createRosterPdf` so the assembly is testable in Node
+ * (jsPDF ships a node build; the DOM capture stays in `createRosterPdf`).
+ */
+export async function rosterPdfFromImage(
+  png: string,
+  naturalWidth: number,
+  naturalHeight: number,
+): Promise<Blob> {
+  if (!naturalWidth || !naturalHeight) {
+    throw new Error('تعذر قراءة صورة الكشف الناتجة.');
+  }
+  const jsPdfModule = await import('jspdf');
+  const pdf = new jsPdfModule.jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+  const sourcePixelsPerMm = naturalWidth / ROSTER_PDF_CONTENT_WIDTH_MM;
+  const imageWidthMm = naturalWidth / sourcePixelsPerMm;
+  const imageHeightMm = naturalHeight / sourcePixelsPerMm;
+  const scale = Math.min(
+    1,
+    ROSTER_PDF_CONTENT_WIDTH_MM / imageWidthMm,
+    ROSTER_PDF_CONTENT_HEIGHT_MM / imageHeightMm,
+  );
+  const renderedWidthMm = imageWidthMm * scale;
+  const renderedHeightMm = imageHeightMm * scale;
+  const offsetX = ROSTER_PDF_MARGIN_MM + (ROSTER_PDF_CONTENT_WIDTH_MM - renderedWidthMm) / 2;
+  const offsetY = ROSTER_PDF_MARGIN_MM + (ROSTER_PDF_CONTENT_HEIGHT_MM - renderedHeightMm) / 2;
+  pdf.addImage(
+    png,
+    'PNG',
+    offsetX,
+    offsetY,
+    renderedWidthMm,
+    renderedHeightMm,
+    'roster-page-0',
+    'FAST',
+  );
+  return pdf.output('blob');
 }
 
 /**
@@ -325,67 +683,55 @@ export async function downloadRosterImage(
     throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
   }
   const { toBlob } = await import('html-to-image');
-  // Arabic shaping: wait for web fonts before capturing, best-effort.
-  try {
-    await document.fonts.ready;
-  } catch {
-    // Fonts are best-effort — capture proceeds without them.
-  }
-  const wrapper = document.createElement('div');
-  wrapper.setAttribute('aria-hidden', 'true');
-  wrapper.style.cssText =
-    'position:fixed;left:0;top:0;width:794px;height:0;overflow:hidden;pointer-events:none;';
-  const clone = sheetElement.cloneNode(true) as HTMLElement;
-  clone.style.display = 'block';
-  clone.style.width = '794px';
-  clone.style.maxWidth = 'none';
-  clone.style.margin = '0';
-  wrapper.appendChild(clone);
-  document.body.appendChild(wrapper);
-  let blob: Blob | null;
-  try {
-    blob = await toBlob(clone, {
+  const blob = await withRosterSheetClone(sheetElement, (clone) =>
+    toBlob(clone, {
       cacheBust: true,
       backgroundColor: '#ffffff',
       pixelRatio: 2,
-    });
-  } finally {
-    wrapper.remove();
-  }
+    }),
+  );
   if (!blob) {
     throw new Error('تعذر تجهيز صورة الكشف.');
   }
-  const file = new File([blob], fileName, { type: 'image/png' });
-  if (isIOSDevice()) {
-    let canShareFiles = false;
-    try {
-      canShareFiles =
-        typeof navigator.share === 'function' &&
-        typeof navigator.canShare === 'function' &&
-        navigator.canShare({ files: [file] });
-    } catch {
-      canShareFiles = false;
-    }
-    if (canShareFiles) {
-      try {
-        await navigator.share({ files: [file], title: 'كشف العيادة اليومي' });
-        return 'shared';
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          return 'cancelled';
-        }
-        // Any other share error falls through to the anchor download.
-      }
-    }
+  return deliverRosterFile(new File([blob], fileName, { type: 'image/png' }), 'كشف العيادة اليومي');
+}
+
+/**
+ * Creates a REAL PDF of the on-screen roster sheet — the receipt-style
+ * print path (Ahmed 2026-12-03 23:53 EET, print dialog confirmed dead in
+ * the installed PWA: the opened window lives in the webview, where
+ * window.print() is a no-op, so «طباعة PDF» generates this PDF instead
+ * of opening a window). Same capture as the image download (the sheet
+ * has no turn column since the 2026-12-03 23:46 EET change, so the PDF
+ * has none either), assembled into one A4 page by `rosterPdfFromImage`.
+ */
+export async function createRosterPdf(sheetElement: HTMLElement): Promise<Blob> {
+  if (!sheetElement.isConnected) {
+    throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
   }
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.download = fileName;
-  link.href = url;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-  return 'downloaded';
+  const { toPng } = await import('html-to-image');
+  const png = await withRosterSheetClone(sheetElement, (clone) =>
+    toPng(clone, {
+      cacheBust: true,
+      backgroundColor: '#ffffff',
+      pixelRatio: 2,
+    }),
+  );
+  const image = await loadImage(png);
+  return rosterPdfFromImage(png, image.naturalWidth, image.naturalHeight);
+}
+
+/**
+ * Generates the roster PDF and delivers it: iOS share sheet (the user
+ * picks Print or Save to Files) or a blob-URL download elsewhere.
+ * Returns `'shared'`, `'downloaded'` or `'cancelled'` (user closed the
+ * iOS share sheet on purpose — the caller must NOT show an error alert).
+ * Throws only on real failure.
+ */
+export async function downloadRosterPdf(
+  sheetElement: HTMLElement,
+  fileName: string,
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const blob = await createRosterPdf(sheetElement);
+  return deliverRosterFile(new File([blob], fileName, { type: 'application/pdf' }), 'كشف العيادة اليومي');
 }

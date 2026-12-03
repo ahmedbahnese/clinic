@@ -18,6 +18,9 @@ const eslintConfig = [
       "build/**",
       "next-env.d.ts",
       "node_modules/**",
+      // Vendored third-party PDF libraries (public/vendor/*) — verbatim
+      // dist builds, not project code; must not be linted.
+      "public/vendor/**",
     ],
   },
 ];
