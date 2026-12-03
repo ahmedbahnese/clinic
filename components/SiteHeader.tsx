@@ -156,7 +156,7 @@ export function SiteHeader({
         </Link>
 
         {/* Center: Desktop Navigation */}
-        <nav className="hidden md:flex items-center gap-1.5" aria-label="التنقل الرئيسي">
+        <nav className="hidden lg:flex items-center gap-1.5" aria-label="التنقل الرئيسي">
           {activeNavItems.map((item) => {
             const Icon = getNavIcon(item.href);
             const external = isExternalNav(item);
@@ -210,7 +210,7 @@ export function SiteHeader({
         </nav>
 
         {/* Left side: External Hospital Site Link */}
-        <div className="hidden md:flex items-center gap-2">
+        <div className="hidden lg:flex items-center gap-2">
           {renderPwaInstallControl()}
           <ThemeToggle />
           <a
@@ -226,7 +226,7 @@ export function SiteHeader({
         </div>
 
         {/* Mobile Menu Button */}
-        <div className="flex md:hidden items-center gap-2">
+        <div className="flex lg:hidden items-center gap-2">
           <ThemeToggle />
           {renderPwaInstallControl(true)}
           <button
@@ -241,7 +241,7 @@ export function SiteHeader({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-[#E2E8EE] bg-white px-4 py-4 space-y-2 shadow-lg animate-in slide-in-from-top duration-200">
+        <div className="lg:hidden border-t border-[#E2E8EE] bg-white px-4 py-4 space-y-2 shadow-lg animate-in slide-in-from-top duration-200">
           <div className="space-y-1.5">
             {activeNavItems.map((item) => {
               const Icon = getNavIcon(item.href);

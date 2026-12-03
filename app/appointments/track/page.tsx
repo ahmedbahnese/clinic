@@ -499,8 +499,8 @@ function TrackContent() {
 
       {/* Cancellation Request Modal */}
       {cancellingAptId && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 text-right shadow-xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-3xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 text-right shadow-xl border border-slate-200 space-y-4 animate-in fade-in zoom-in-95 duration-150">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-base font-bold text-amber-700 flex items-center gap-2">
                 <AlertCircle className="w-5 h-5 text-amber-600" />
@@ -508,7 +508,7 @@ function TrackContent() {
               </h3>
               <button
                 onClick={() => setCancellingAptId(null)}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-slate-400 hover:text-slate-600 min-h-11 min-w-11 flex items-center justify-center rounded-xl shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -573,7 +573,7 @@ function TrackContent() {
               <button
                 type="button"
                 onClick={() => setCancellingAptId(null)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                className="px-4 py-2 min-h-11 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
               >
                 تراجع
               </button>
@@ -581,7 +581,7 @@ function TrackContent() {
                 type="button"
                 onClick={handleConfirmCancel}
                 disabled={isCancelling}
-                className="px-5 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs disabled:opacity-60 flex items-center gap-1.5"
+                className="px-5 py-2 min-h-11 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs disabled:opacity-60 flex items-center gap-1.5"
               >
                 {isCancelling ? (
                   <>

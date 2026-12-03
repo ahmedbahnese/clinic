@@ -2159,8 +2159,11 @@ export default function StaffDashboardPage() {
                             </div>
                             <div>
                               <span className="text-[#8493A6] block text-3xs">الموعد</span>
-                              <span className="font-semibold text-[#163C3A] block truncate">
-                                {formatArabicDate(apt.appointmentDate)} (الساعة {apt.appointmentTime})
+                              <span className="font-semibold text-[#163C3A] block">
+                                {formatArabicDate(apt.appointmentDate)}
+                              </span>
+                              <span className="font-semibold text-[#163C3A] block">
+                                الساعة {apt.appointmentTime}
                               </span>
                             </div>
                           </div>
@@ -2845,7 +2848,7 @@ export default function StaffDashboardPage() {
 
         {/* TAB 2: ADMIN CLINICS MANAGEMENT */}
         {activeTab === 'CLINICS' && isAdmin && (
-          <div className="bg-white rounded-2xl border border-[#E2E8EE] p-6 shadow-2xs space-y-6">
+          <div className="bg-white rounded-2xl border border-[#E2E8EE] p-4 sm:p-6 shadow-2xs space-y-6">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div>
                 <h3 className="text-lg font-bold text-[#124E4A]">إدارة العيادات وجداول التشغيل</h3>
@@ -2887,9 +2890,9 @@ export default function StaffDashboardPage() {
                       key={clinic.id}
                       className="p-4 rounded-xl border border-[#E2E8EE] bg-slate-50/50 hover:bg-white transition-all space-y-3"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-base text-[#124E4A]">{clinic.name}</span>
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-base text-[#124E4A] min-w-0 truncate">{clinic.name}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <span
                             className={`px-2 py-0.5 rounded-full text-3xs font-bold ${
                               clinic.isHospitalConfirmed
@@ -4845,7 +4848,7 @@ export default function StaffDashboardPage() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-5 left-5 z-[60] max-w-sm no-print">
+        <div className="fixed bottom-5 left-5 z-[60] w-full max-w-[calc(100vw-2.5rem)] sm:max-w-sm no-print">
           <div
             className={`flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg border text-xs font-bold animate-in slide-in-from-bottom-2 duration-200 ${
               toastMessage.type === 'error'
