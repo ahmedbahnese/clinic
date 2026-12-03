@@ -49,6 +49,7 @@ import LiveQueueManager from '@/components/LiveQueueManager';
 import ReceiptCard from '@/components/ReceiptCard';
 import { Appointment, Clinic, ClinicService, ClinicScheduleException, AppointmentStatus, AuditLogItem, CancellationRequest } from '@/types';
 import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone, BOOKING_START_DATE } from '@/lib/rules';
+import { buildRosterPrintHtml, getRosterStatusFilterLabel } from '@/lib/printRoster';
 import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
@@ -1547,6 +1548,86 @@ export default function StaffDashboardPage() {
     return appointments;
   }, [appointments, queueSubTab]);
 
+  // Installed-PWA detection — same pattern as ReceiptCard.tsx. Bare
+  // window.print() is silently ignored by WebKit in an iOS/iPadOS
+  // home-screen PWA (display-mode: standalone), so in standalone mode the
+  // roster is printed from a fresh window (opened in Safari, where printing
+  // works) instead of the current page.
+  const [isStandalone, setIsStandalone] = useState(false);
+  useEffect(() => {
+    const standalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+    setIsStandalone(standalone);
+  }, []);
+
+  /**
+   * Print the roster for the CURRENT search/filter selection.
+   * The document is built from `displayedAppointments` — the exact list the
+   * screen shows (server-filtered by clinic/status/date/search, then
+   * client-filtered by the queue sub-tab) — so the printed rows always match
+   * what the user sees, and the header records the full active selection.
+   */
+  const handlePrintRoster = () => {
+    const clinicLabel =
+      selectedClinic === 'ALL'
+        ? 'جميع العيادات الخارجية'
+        : clinics.find((c) => c.id === selectedClinic)?.name || 'عيادة تخصصية';
+    const dateLabel =
+      dateFilterType === 'TODAY'
+        ? formatArabicDate(formatLocalDate())
+        : dateFilterType === 'TOMORROW'
+          ? 'حجوزات الغد'
+          : customDate
+            ? formatArabicDate(customDate)
+            : 'كافة التواريخ';
+    const classificationLabel =
+      queueSubTab === 'CONFIRMED'
+        ? 'الحجوزات المؤكدة (طابور الحضور)'
+        : queueSubTab === 'PENDING'
+          ? 'الحجوزات قيد المراجعة'
+          : 'جميع الحالات المسجلة';
+    const html = buildRosterPrintHtml(displayedAppointments, {
+      clinicLabel,
+      dateLabel,
+      classificationLabel,
+      statusLabel: getRosterStatusFilterLabel(selectedStatus),
+      searchQuery,
+      printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+      logoUrl: `${window.location.origin}/logo-main.png`,
+    });
+
+    if (isStandalone) {
+      // iOS/iPadOS standalone PWA: window.print() on this page does nothing.
+      // Open the roster in a fresh window (iOS opens it in Safari) and print
+      // it there; the print sheet lets the user print or save as PDF.
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        // Popup blocked: fall back to the in-page print path below.
+        window.print();
+        return;
+      }
+      printWindow.document.write(html);
+      printWindow.document.close();
+      let printed = false;
+      const doPrint = () => {
+        if (printed) return;
+        printed = true;
+        try {
+          printWindow.focus();
+          printWindow.print();
+        } catch {
+          // Keep the print tab open so the user can print it manually.
+        }
+      };
+      printWindow.onload = doPrint;
+      window.setTimeout(doPrint, 600);
+      return;
+    }
+
+    window.print();
+  };
+
   const isAdmin = currentUser?.role?.toUpperCase() === 'ADMIN';
   const isDoctor = currentUser?.role?.toUpperCase() === 'DOCTOR';
   const isReceptionist =
@@ -1982,11 +2063,12 @@ export default function StaffDashboardPage() {
                     <RefreshCw className="w-4 h-4" />
                   </button>
                   <button
-                    onClick={() => window.print()}
+                    onClick={handlePrintRoster}
                     className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#E2E8EE] text-xs font-semibold text-[#163C3A] hover:bg-slate-50 transition-colors"
+                    title={isStandalone ? 'فتح نافذة طباعة منفصلة لكشف الحالات المعروضة' : 'طباعة كشف الحالات المعروضة'}
                   >
                     <Printer className="w-3.5 h-3.5 text-[#087F78]" />
-                    <span>طباعة الكشف</span>
+                    <span>{isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'}</span>
                   </button>
                 </div>
               </div>
@@ -2752,6 +2834,12 @@ export default function StaffDashboardPage() {
                     <div><span className="text-slate-500">تاريخ الكشف: </span><strong>{dateFilterType === 'TODAY' ? formatArabicDate(formatLocalDate()) : dateFilterType === 'TOMORROW' ? 'حجوزات الغد' : customDate ? formatArabicDate(customDate) : 'كافة التواريخ'}</strong></div>
                     <div><span className="text-slate-500">توقيت الطباعة: </span><span>{new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}</span></div>
                     <div><span className="text-slate-500">تصنيف الكشف: </span><strong>{queueSubTab === 'CONFIRMED' ? 'الحجوزات المؤكدة (طابور الحضور)' : queueSubTab === 'PENDING' ? 'الحجوزات قيد المراجعة' : 'جميع الحالات المسجلة'}</strong></div>
+                    {selectedStatus !== 'ALL' && (
+                      <div><span className="text-slate-500">الحالة: </span><strong>{getRosterStatusFilterLabel(selectedStatus)}</strong></div>
+                    )}
+                    {searchQuery.trim() !== '' && (
+                      <div><span className="text-slate-500">بحث: </span><strong>{searchQuery}</strong></div>
+                    )}
                     <div><span className="text-slate-500">إجمالي الحالات: </span><strong className="text-teal-900">{displayedAppointments.length} مريض</strong></div>
                   </div>
                 </div>
