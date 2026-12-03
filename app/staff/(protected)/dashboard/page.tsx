@@ -1579,7 +1579,7 @@ export default function StaffDashboardPage() {
    * rows always match what the user sees, and the header records the full
    * active selection.
    */
-  const buildRosterPrintDocument = () => {
+  const buildRosterPrintDocument = (autoPrint: boolean) => {
     const clinicLabel =
       selectedClinic === 'ALL'
         ? 'جميع العيادات الخارجية'
@@ -1598,49 +1598,47 @@ export default function StaffDashboardPage() {
         : queueSubTab === 'PENDING'
           ? 'الحجوزات قيد المراجعة'
           : 'جميع الحالات المسجلة';
-    return buildRosterPrintHtml(displayedAppointments, {
-      clinicLabel,
-      dateLabel,
-      classificationLabel,
-      statusLabel: getRosterStatusFilterLabel(selectedStatus),
-      searchQuery,
-      printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-      logoUrl: `${window.location.origin}/logo-main.png`,
-    });
+    return buildRosterPrintHtml(
+      displayedAppointments,
+      {
+        clinicLabel,
+        dateLabel,
+        classificationLabel,
+        statusLabel: getRosterStatusFilterLabel(selectedStatus),
+        searchQuery,
+        printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
+        logoUrl: `${window.location.origin}/logo-main.png`,
+      },
+      { autoPrint },
+    );
   };
 
   /**
    * Opens the roster document in a fresh window. The window carries its own
    * toolbar («طباعة» / «إغلاق», hidden in print). When `autoPrint` is true
-   * the print dialog is triggered once the document loads («طباعة PDF» in
-   * standalone mode); otherwise the window just stays open to view («فتح»).
-   * Returns false when the popup was blocked — the caller falls back to the
-   * in-page print path so the action never silently does nothing.
+   * the document prints ITSELF shortly after loading («طباعة PDF» in
+   * standalone mode) — the opener never calls print() on the new window:
+   * that call runs in the opener's (PWA) JavaScript context against a
+   * window in another app/process (the Safari tab iOS opens) and silently
+   * fails, which is why the button used to do nothing in the installed app
+   * even though the window opened fine. Otherwise the window just stays
+   * open to view («فتح»). Returns false when the popup was blocked or the
+   * window could not be written — the caller shows an alert in standalone
+   * mode (bare window.print() is a no-op there) and falls back to the
+   * in-page print path in browser tabs.
    */
   const openRosterWindow = (autoPrint: boolean): boolean => {
-    const html = buildRosterPrintDocument();
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
+    const html = buildRosterPrintDocument(autoPrint);
+    try {
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        return false;
+      }
+      printWindow.document.write(html);
+      printWindow.document.close();
+    } catch {
       return false;
     }
-    printWindow.document.write(html);
-    printWindow.document.close();
-    if (!autoPrint) {
-      return true;
-    }
-    let printed = false;
-    const doPrint = () => {
-      if (printed) return;
-      printed = true;
-      try {
-        printWindow.focus();
-        printWindow.print();
-      } catch {
-        // Keep the print tab open so the user can print it manually.
-      }
-    };
-    printWindow.onload = doPrint;
-    window.setTimeout(doPrint, 600);
     return true;
   };
 
@@ -1648,23 +1646,32 @@ export default function StaffDashboardPage() {
   const handleRosterOpen = () => {
     setRosterMenuOpen(false);
     if (!openRosterWindow(false)) {
-      // Popup blocked: fall back to the in-page print path below.
-      window.print();
+      if (isStandalone) {
+        // Bare window.print() is a no-op in the installed PWA — say so
+        // instead of silently doing nothing.
+        alert('تعذّر فتح نافذة الكشف. تأكّد من السماح بالنوافذ المنبثقة لهذا الموقع ثم حاول مرة أخرى.');
+      } else {
+        // Popup blocked in a browser tab: fall back to the in-page print path.
+        window.print();
+      }
     }
   };
 
   /**
    * «طباعة PDF» — print the roster / save as PDF. Standalone (installed
    * iOS PWA): window.print() on this page does nothing, so the roster opens
-   * in a fresh window (iOS opens it in Safari) and prints there; the print
-   * dialog lets the user pick a printer or "Save as PDF". Browser tabs keep
+   * in a fresh window (iOS opens it in Safari) and the document prints
+   * itself there; the print dialog lets the user pick a printer or "Save as
+   * PDF". If the window cannot be opened, show an alert — do NOT fall back
+   * to bare window.print() in standalone (it is a no-op there; that silent
+   * fallback is part of why the button "looked dead"). Browser tabs keep
    * the existing in-page `window.print()` path and its print CSS.
    */
   const handleRosterPrintPdf = () => {
     setRosterMenuOpen(false);
     if (isStandalone) {
       if (!openRosterWindow(true)) {
-        window.print();
+        alert('تعذّر فتح نافذة الطباعة. تأكّد من السماح بالنوافذ المنبثقة لهذا الموقع ثم حاول مرة أخرى.');
       }
       return;
     }
@@ -1681,10 +1688,14 @@ export default function StaffDashboardPage() {
     }
     setRosterImageBusy(true);
     try {
-      await downloadRosterImage(
+      const outcome = await downloadRosterImage(
         sheet,
         rosterImageFileName(selectedClinic, formatLocalDate()),
       );
+      if (outcome === 'cancelled') {
+        // The user closed the iOS share sheet on purpose — nothing to report.
+        return;
+      }
     } catch {
       alert('تعذر تجهيز صورة الكشف. جرّب خيار «طباعة PDF» بدلاً من ذلك.');
     } finally {

@@ -11,8 +11,13 @@
  * `components/ReceiptCard.tsx` (standalone → export path, browser →
  * `window.print()`). The roster follows the same pattern: in standalone mode
  * the dashboard opens this document in a fresh window (which iOS opens in
- * Safari, where printing works) and prints it there; in a normal browser tab
- * it keeps the existing in-page `window.print()` path.
+ * Safari, where printing works); in a normal browser tab it keeps the
+ * existing in-page `window.print()` path. The opened document prints
+ * ITSELF when asked (`autoPrint`): the print call runs inside the opened
+ * window's own script, because a print call issued from the opener's (PWA)
+ * JavaScript context against a window in another app/process silently
+ * fails — that is why «طباعة PDF» used to do nothing in the installed app
+ * (2026-12-03 23:09 EET) even though the window opened fine.
  *
  * The document built here mirrors the official on-screen printable roster
  * (`app/staff/(protected)/dashboard/page.tsx`, `.printable-roster-sheet`):
@@ -130,14 +135,43 @@ const ROSTER_TOOLBAR_SCRIPT = `
 `;
 
 /**
+ * Auto-print block, merged into the SAME single <script> as the toolbar
+ * wiring when `autoPrint` is true. Constant string — no user data.
+ * Runs `window.print()` inside THIS document (the opened window itself):
+ * a print call issued from the opener's JavaScript context against a window
+ * in another app/process (the Safari tab iOS opens from the installed PWA)
+ * silently fails, so the document must trigger its own dialog. The
+ * `printed` guard + readyState/load handling make it fire exactly once,
+ * whether the script runs before or after the document finished loading.
+ * «فتح» (view-only) never emits this block.
+ */
+const ROSTER_AUTOPRINT_SCRIPT = `
+(function () {
+  var printed = false;
+  function doPrint() {
+    if (printed) return;
+    printed = true;
+    setTimeout(function () { window.print(); }, 300);
+  }
+  if (document.readyState === 'complete') doPrint();
+  else window.addEventListener('load', doPrint);
+})();
+`;
+
+/**
  * Builds the full standalone HTML document for the roster. `appointments`
  * must be the exact list shown on screen (the dashboard passes
  * `displayedAppointments`) — the document renders exactly those rows, in
  * order, plus a header recording the active selection.
+ *
+ * `options.autoPrint` — when true, the document prints itself shortly
+ * after loading («طباعة PDF» in standalone mode). When false or omitted
+ * the window just stays open to view («فتح»).
  */
 export function buildRosterPrintHtml(
   appointments: Appointment[],
   meta: RosterPrintMeta,
+  options?: { autoPrint?: boolean },
 ): string {
   const rows = appointments
     .map((apt, idx) => {
@@ -219,7 +253,7 @@ ${tableOrEmpty}
   <div><span style="display:block;font-weight:700;color:#1e293b;">خاتم العيادات الخارجية</span><div class="stamp"></div></div>
 </div>
 <div class="address">أبو حمص – دمسنا – محافظة البحيرة • مستشفى الأطفال التخصصي</div>
-<script>${ROSTER_TOOLBAR_SCRIPT}</script>
+<script>${ROSTER_TOOLBAR_SCRIPT}${options?.autoPrint ? ROSTER_AUTOPRINT_SCRIPT : ''}</script>
 </body>
 </html>`;
 }
@@ -232,59 +266,126 @@ export function rosterImageFileName(clinicId: string, localDate: string): string
 }
 
 /**
+ * Pure iOS detector — testable without a DOM. iPhone / iPad / iPod report
+ * it in the user agent; iPadOS 13+ reports a desktop `MacIntel` platform
+ * and must be caught via `maxTouchPoints > 1`. Defaults read from
+ * `navigator` when the caller passes nothing (browser only).
+ */
+export function isIOSDevice(
+  userAgent: string = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  platform: string = typeof navigator !== 'undefined' ? navigator.platform : '',
+  maxTouchPoints: number = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): boolean {
+  if (/iPhone|iPad|iPod/i.test(userAgent)) return true;
+  return platform === 'MacIntel' && maxTouchPoints > 1;
+}
+
+/**
  * Downloads the on-screen roster sheet (`.printable-roster-sheet`,
  * `#printable-roster-sheet`) as a PNG image, using the same html-to-image
  * capture the receipt path already uses (`lib/receiptPdf.ts` /
  * `components/ReceiptCard.tsx`) — no new capture library.
  *
- * The sheet is `hidden` on screen (print-only), so html-to-image could not
- * measure it. It is laid out off-screen at A4 width (794 px) just for the
- * capture and its inline styles are restored in `finally` — the user never
- * sees it. The capture renders exactly the rows the screen shows, with the
- * same header (clinic / date / classification / status / search / total).
+ * WHY THE OLD VERSION PRODUCED A BLANK WHITE PAGE (2026-12-03 23:09 EET)
+ * ----------------------------------------------------------------------
+ * The sheet is `hidden` on screen (print-only), so the old code forced it
+ * visible off-screen (`position: fixed; left: -10000px`) before capture.
+ * html-to-image copies the node's full computed `cssText` onto its clone —
+ * INCLUDING `left: -10000px` — so the cloned sheet sat 10,000 px outside
+ * the foreignObject viewport and the capture was a valid, completely blank
+ * white PNG. The old code then delivered that PNG as a `data:` URL through
+ * an anchor `download` attribute, which WebKit ignores for `data:` URLs
+ * (opaque origin): the browser NAVIGATED to the data URL and displayed the
+ * blank image — the blank white page Ahmed saw on the installed app,
+ * Safari, and Chrome alike.
+ *
+ * This version never moves anything off-screen and never builds a data
+ * URL: the sheet is cloned into a temporary wrapper that is attached and
+ * laid out but clipped visually (`height: 0; overflow: hidden`) — the
+ * wrapper's clipping only hides the on-screen painting, html-to-image
+ * clones the node standalone, so the clone stays `position: static` in
+ * normal flow, inside the foreignObject viewport. The live sheet's inline
+ * styles are never touched (no flash, no restore bugs). Capture uses
+ * `toBlob`; delivery follows the ReceiptCard pattern — the native share
+ * sheet on iOS (`navigator.share({ files })`, user-cancel returns
+ * `'cancelled'`) and a blob-URL anchor download everywhere else.
  * html-to-image is imported dynamically so this module stays importable in
  * node tests, which never call this function.
+ *
+ * Returns `'shared'` (iOS share sheet accepted), `'downloaded'` (blob-URL
+ * anchor download started) or `'cancelled'` (the user closed the iOS
+ * share sheet on purpose — the caller must NOT show an error alert).
+ * Throws only on real failure.
  */
 export async function downloadRosterImage(
   sheetElement: HTMLElement,
   fileName: string,
-): Promise<void> {
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
   if (!sheetElement.isConnected) {
     throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
   }
-  const { toPng } = await import('html-to-image');
-  const prevDisplay = sheetElement.style.display;
-  const prevPosition = sheetElement.style.position;
-  const prevLeft = sheetElement.style.left;
-  const prevTop = sheetElement.style.top;
-  const prevWidth = sheetElement.style.width;
-  const prevZIndex = sheetElement.style.zIndex;
-  sheetElement.style.display = 'block';
-  sheetElement.style.position = 'fixed';
-  sheetElement.style.left = '-10000px';
-  sheetElement.style.top = '0';
-  sheetElement.style.width = '794px';
-  sheetElement.style.zIndex = '-1';
+  const { toBlob } = await import('html-to-image');
+  // Arabic shaping: wait for web fonts before capturing, best-effort.
   try {
-    const dataUrl = await toPng(sheetElement, {
+    await document.fonts.ready;
+  } catch {
+    // Fonts are best-effort — capture proceeds without them.
+  }
+  const wrapper = document.createElement('div');
+  wrapper.setAttribute('aria-hidden', 'true');
+  wrapper.style.cssText =
+    'position:fixed;left:0;top:0;width:794px;height:0;overflow:hidden;pointer-events:none;';
+  const clone = sheetElement.cloneNode(true) as HTMLElement;
+  clone.style.display = 'block';
+  clone.style.width = '794px';
+  clone.style.maxWidth = 'none';
+  clone.style.margin = '0';
+  wrapper.appendChild(clone);
+  document.body.appendChild(wrapper);
+  let blob: Blob | null;
+  try {
+    blob = await toBlob(clone, {
       cacheBust: true,
       backgroundColor: '#ffffff',
       pixelRatio: 2,
     });
-    if (!dataUrl) {
-      throw new Error('تعذر تجهيز صورة الكشف.');
-    }
-    const link = document.createElement('a');
-    link.download = fileName;
-    link.href = dataUrl;
-    link.rel = 'noopener';
-    link.click();
   } finally {
-    sheetElement.style.display = prevDisplay;
-    sheetElement.style.position = prevPosition;
-    sheetElement.style.left = prevLeft;
-    sheetElement.style.top = prevTop;
-    sheetElement.style.width = prevWidth;
-    sheetElement.style.zIndex = prevZIndex;
+    wrapper.remove();
   }
+  if (!blob) {
+    throw new Error('تعذر تجهيز صورة الكشف.');
+  }
+  const file = new File([blob], fileName, { type: 'image/png' });
+  if (isIOSDevice()) {
+    let canShareFiles = false;
+    try {
+      canShareFiles =
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [file] });
+    } catch {
+      canShareFiles = false;
+    }
+    if (canShareFiles) {
+      try {
+        await navigator.share({ files: [file], title: 'كشف العيادة اليومي' });
+        return 'shared';
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return 'cancelled';
+        }
+        // Any other share error falls through to the anchor download.
+      }
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.download = fileName;
+  link.href = url;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return 'downloaded';
 }
