@@ -22,37 +22,82 @@ import { formatArabicDate } from '@/lib/rules';
 import { createReceiptPdf } from '@/lib/receiptPdf';
 
 /**
- * Receipt print/PDF compaction (2026-12-03): Ahmed asked for the receipt PDF
- * to look better and print on ONE A4 page with all fields in screen order.
- * Screen classes stay untouched — these rules only apply in print, or when
- * `.receipt-pdf-compact` is toggled for the html-to-image capture
- * (see lib/receiptPdf.ts). Scoped under `#printable-receipt` (ID specificity
- * 1,0,0) so they beat the globals dark-mode remaps (0,2,1) without touching
- * globals.css. The `@media print` block and the `.receipt-pdf-compact`
- * block carry the SAME values — keep them in sync (lib/receiptPdfPrint.test.ts
- * asserts both contain the key values).
+ * Receipt print/PDF — professional full-width A4 layout (2026-12-03).
+ * Ahmed printed a real receipt from iOS Safari (browser print → Save as
+ * PDF) and reported it prints as a small, hard-to-read phone card on the
+ * A4 sheet: one page, but the content is cramped into the right ~55% of
+ * the card with the left half empty, small fonts, a big blank top margin
+ * and no footer. His PDF (Safari.pdf) proves the mechanism — see
+ * RECEIPT-PRINT-PROFESSIONAL-REPORT-2026-12-03.md:
  *
- * Why this is needed: the receipt prints at screen sizing (p-6 sm:p-8,
- * space-y-5, dead text-3xs/text-2xs classes from G1 rendering labels at the
- * inherited size), so a full receipt overflows one A4 page and Chrome
- * fragments/clips it; the generated PDF sliced it into pages by design.
- * The compact sizes below bring a worst-case full receipt (all optional
- * fields + 6 documents + 6 instruction paragraphs) to ~184 mm of the
- * 281 mm printable height / 272 mm PDF content height.
+ * 1. The PDF contains NO vector text — a single raster image, 184.9 x
+ *    181.1 mm, placed EXACTLY centred on the A4 sheet (offsets 12.5 mm
+ *    left, 57.9 mm top = (210-184.9)/2 and (297-181.1)/2). iOS Safari
+ *    print-to-PDF rasterizes the visible receipt and CENTRES the raster
+ *    on the page. So the "big blank top margin" is not a CSS positioning
+ *    bug (the card is already `position: absolute; top: 0` from
+ *    globals.css) — the card is simply much SHORTER than the page
+ *    (~181 mm of 281 mm printable height), and the short raster gets
+ *    centred. The fix is to make the card FILL the printable height
+ *    (`min-height: 276mm` + a flex column with the footer pushed to the
+ *    bottom by `margin-top: auto`), so the raster is ~276 mm tall and
+ *    its centred offset is ~10.5 mm — effectively the top margin.
+ * 2. The details grid is `grid-cols-1 sm:grid-cols-2`, but Safari
+ *    evaluates the `sm:` media query (min-width 640px) against the
+ *    device/screen width (~390px on iPhone), not the paper width — so
+ *    in Safari print the grid stays SINGLE-column and every field
+ *    stacks right-aligned, leaving the left ~45% of the card empty.
+ *    The fix forces two columns in print with an explicit
+ *    `grid-template-columns: 1fr 1fr` (no breakpoint dependency) and
+ *    styles the fields as bordered cells, so the full width is used.
+ * 3. The compact type (8.5pt labels, 9-10pt values, 12pt title) reads
+ *    small on paper. The print type is now 9.5pt labels, 11.5pt values,
+ *    12pt date banner, 16pt title — paid for by the two-column grid,
+ *    which halves the fields section height.
+ *
+ * Screen classes stay untouched — these rules only apply in print, or
+ * when `.receipt-pdf-compact` is toggled for the html-to-image capture
+ * (see lib/receiptPdf.ts). The two blocks are GENERATED from one shared
+ * ruleset (RECEIPT_PRINT_RULES) by string replacement, so they can
+ * never drift apart (lib/receiptPdfPrint.test.ts asserts the key values
+ * in both). Scoped under `#printable-receipt` (ID specificity 1,0,0)
+ * so they beat the globals dark-mode remaps (0,2,1) without touching
+ * globals.css. The worst-case full receipt (all optional fields +
+ * 6 documents + 6 two-line instruction paragraphs) is ~1018 px at the
+ * 720 px capture width — under the 276 mm min-height (1043 px) and
+ * under the 281 mm printable height, so it stays one page.
  */
-const RECEIPT_PRINT_STYLES = `
-@media print {
-  #printable-receipt { padding: 10px 14px !important; border-radius: 10px !important; font-size: 10pt !important; line-height: 1.3 !important; background: #ffffff !important; color: #163c3a !important; }
-  #printable-receipt > * + * { margin-top: 6px !important; }
-  #printable-receipt > div { padding-top: 3px !important; padding-bottom: 3px !important; }
-  #printable-receipt img { width: 32px !important; height: 32px !important; }
-  #printable-receipt h3 { font-size: 12pt !important; line-height: 1.25 !important; }
-  #printable-receipt [class*="text-3xs"] { font-size: 8.5pt !important; line-height: 1.3 !important; }
-  #printable-receipt [class*="text-2xs"] { font-size: 9pt !important; line-height: 1.35 !important; }
-  #printable-receipt [class*="text-[10px]"] { font-size: 7.5pt !important; }
-  #printable-receipt > div:first-child [class*="text-xs"] { font-size: 9.5pt !important; }
-  #printable-receipt [class*="grid"] { gap: 8px !important; }
-  #printable-receipt [class*="bg-teal-50"] { padding: 8px !important; background-color: #e6f4f1 !important; }
+/**
+ * One shared ruleset for both render paths. The @media print block uses
+ * `#printable-receipt` selectors; the capture block is the same rules with
+ * `#printable-receipt.receipt-pdf-compact` selectors, generated by string
+ * replacement so the two can never drift apart.
+ *
+ * Layout (print + generated PDF, screen untouched):
+ * - Card: flex column, `min-height: 276mm` — fills the A4 printable
+ *   height (281mm), so iOS Safari's print-to-PDF has no short raster to
+ *   centre (see the header comment) and the generated PDF fills its page.
+ *   Footer is pushed to the bottom with `margin-top: auto`.
+ * - Card width: `width: 185mm; max-width: 185mm; margin: auto` — this
+ *   is NOT redundant with globals.css (which caps the card only in
+ *   `@media print`). html-to-image's `width: 720` option sizes the
+ *   SVG/canvas, NOT the element: without a width cap the cloned card
+ *   keeps its natural screen width (1248px on desktop) and, being RTL,
+ *   overflows the 720px capture viewport to the LEFT — the whole left
+ *   column, the header date block and the stamp box are clipped off the
+ *   generated PDF (caught by the mock render, 2026-12-03). The cap
+ *   makes the card 699px in the capture, centred in the 720px canvas.
+ * - Header: full-width teal band (logo on a white chip, white title).
+ * - Fields: forced two-column grid of bordered cells (explicit
+ *   `grid-template-columns`, no `sm:` breakpoint — Safari print does not
+ *   apply it), date banner spanning both columns.
+ * - Type: 9.5pt labels, 11.5pt values, 12pt date banner, 16pt title.
+ * - Footer: address + print timestamp + staff-signature / hospital-stamp
+ *   boxes (the last two are `hidden` on screen — print-only).
+ */
+const RECEIPT_PRINT_RULES = `
+  #printable-receipt { display: flex !important; flex-direction: column !important; gap: 10px !important; width: 185mm !important; max-width: 185mm !important; margin-left: auto !important; margin-right: auto !important; min-height: 276mm !important; padding: 12px 16px !important; border-radius: 10px !important; font-size: 10.5pt !important; line-height: 1.4 !important; background: #ffffff !important; color: #163c3a !important; }
+  #printable-receipt > * + * { margin-top: 0 !important; margin-bottom: 0 !important; }
   #printable-receipt [class*="bg-emerald-100"] { background-color: #d1fae5 !important; }
   #printable-receipt [class*="bg-red-100"] { background-color: #fee2e2 !important; }
   #printable-receipt [class*="bg-amber-100"] { background-color: #fef3c7 !important; }
@@ -62,27 +107,42 @@ const RECEIPT_PRINT_STYLES = `
   #printable-receipt [class*="text-slate-400"], #printable-receipt [class*="text-slate-500"] { color: #64748b !important; }
   #printable-receipt [class*="text-teal-950"] { color: #042f2e !important; }
   #printable-receipt [class*="border-"] { border-color: #cbd5e1 !important; }
-}
-#printable-receipt.receipt-pdf-compact { padding: 10px 14px !important; border-radius: 10px !important; font-size: 10pt !important; line-height: 1.3 !important; background: #ffffff !important; color: #163c3a !important; }
-#printable-receipt.receipt-pdf-compact > * + * { margin-top: 6px !important; }
-#printable-receipt.receipt-pdf-compact > div { padding-top: 3px !important; padding-bottom: 3px !important; }
-#printable-receipt.receipt-pdf-compact img { width: 32px !important; height: 32px !important; }
-#printable-receipt.receipt-pdf-compact h3 { font-size: 12pt !important; line-height: 1.25 !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-3xs"] { font-size: 8.5pt !important; line-height: 1.3 !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-2xs"] { font-size: 9pt !important; line-height: 1.35 !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-[10px]"] { font-size: 7.5pt !important; }
-#printable-receipt.receipt-pdf-compact > div:first-child [class*="text-xs"] { font-size: 9.5pt !important; }
-#printable-receipt.receipt-pdf-compact [class*="grid"] { gap: 8px !important; }
-#printable-receipt.receipt-pdf-compact [class*="bg-teal-50"] { padding: 8px !important; background-color: #e6f4f1 !important; }
-#printable-receipt.receipt-pdf-compact [class*="bg-emerald-100"] { background-color: #d1fae5 !important; }
-#printable-receipt.receipt-pdf-compact [class*="bg-red-100"] { background-color: #fee2e2 !important; }
-#printable-receipt.receipt-pdf-compact [class*="bg-amber-100"] { background-color: #fef3c7 !important; }
-#printable-receipt.receipt-pdf-compact [class*="bg-blue-100"] { background-color: #dbeafe !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-[#163C3A]"], #printable-receipt.receipt-pdf-compact [class*="text-[#124E4A]"], #printable-receipt.receipt-pdf-compact [class*="text-slate-700"] { color: #163c3a !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-[#087F78]"] { color: #087f78 !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-slate-400"], #printable-receipt.receipt-pdf-compact [class*="text-slate-500"] { color: #64748b !important; }
-#printable-receipt.receipt-pdf-compact [class*="text-teal-950"] { color: #042f2e !important; }
-#printable-receipt.receipt-pdf-compact [class*="border-"] { border-color: #cbd5e1 !important; }
+  #printable-receipt .receipt-print-header { background: #0f766e !important; color: #ffffff !important; margin: -12px -16px 0 !important; padding: 10px 16px !important; border-radius: 9px 9px 0 0 !important; border-bottom: none !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  #printable-receipt .receipt-print-header img { width: 40px !important; height: 40px !important; background: #ffffff !important; border-radius: 8px !important; padding: 3px !important; }
+  #printable-receipt .receipt-print-header h3 { font-size: 16pt !important; line-height: 1.25 !important; color: #ffffff !important; }
+  #printable-receipt .receipt-print-subtitle { font-size: 9.5pt !important; line-height: 1.3 !important; color: #ccfbf1 !important; }
+  #printable-receipt .receipt-print-date-label { font-size: 8.5pt !important; color: #99f6e4 !important; }
+  #printable-receipt .receipt-print-date-value { font-size: 10.5pt !important; color: #ffffff !important; }
+  #printable-receipt .receipt-print-status { flex-direction: row !important; align-items: center !important; justify-content: space-between !important; padding-bottom: 8px !important; }
+  #printable-receipt .receipt-print-status h4 { font-size: 12pt !important; line-height: 1.3 !important; }
+  #printable-receipt .receipt-print-status p { font-size: 9.5pt !important; line-height: 1.3 !important; }
+  #printable-receipt .receipt-print-status [class*="rounded-full"] { font-size: 10pt !important; }
+  #printable-receipt .receipt-print-fields { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 10px 12px !important; }
+  #printable-receipt .receipt-print-field { border: 1px solid #d7e3e6 !important; border-radius: 8px !important; padding: 6px 10px !important; background: #f8fbfb !important; }
+  #printable-receipt .receipt-print-field > span { font-size: 9.5pt !important; line-height: 1.3 !important; color: #64748b !important; }
+  #printable-receipt .receipt-print-field > strong { font-size: 11.5pt !important; line-height: 1.35 !important; }
+  #printable-receipt .receipt-print-date { grid-column: 1 / -1 !important; background-color: #e6f4f1 !important; padding: 7px 12px !important; border-radius: 8px !important; }
+  #printable-receipt .receipt-print-date > span { font-size: 9.5pt !important; color: #087f78 !important; }
+  #printable-receipt .receipt-print-date > p { font-size: 12pt !important; line-height: 1.35 !important; }
+  #printable-receipt .receipt-print-docs > span { font-size: 11pt !important; line-height: 1.3 !important; }
+  #printable-receipt .receipt-print-docs ul { font-size: 10pt !important; line-height: 1.4 !important; }
+  #printable-receipt .receipt-print-instructions-panel { padding: 10px 12px !important; background-color: #e6f4f1 !important; }
+  #printable-receipt .receipt-print-instructions-panel > p { font-size: 11pt !important; line-height: 1.3 !important; }
+  #printable-receipt .receipt-print-instructions-panel > div { font-size: 10pt !important; line-height: 1.4 !important; }
+  #printable-receipt .receipt-print-footer { margin-top: auto !important; padding-top: 10px !important; border-top: 1.5px solid #cbd5e1 !important; font-size: 9pt !important; line-height: 1.3 !important; color: #64748b !important; }
+  #printable-receipt .receipt-print-timestamp { display: block !important; font-size: 8.5pt !important; line-height: 1.3 !important; color: #94a3b8 !important; margin-top: 2px !important; }
+  #printable-receipt .receipt-print-signatures { display: flex !important; justify-content: space-between !important; gap: 24px !important; margin-top: 8px !important; }
+  #printable-receipt .receipt-print-signature { flex: 1 1 auto !important; text-align: right !important; }
+  #printable-receipt .receipt-print-signature > span:first-child { font-size: 9pt !important; color: #475569 !important; }
+  #printable-receipt .receipt-print-signature-line { display: block !important; height: 28px !important; border-bottom: 1px dotted #94a3b8 !important; }
+  #printable-receipt .receipt-print-stamp { width: 110px !important; flex: none !important; text-align: center !important; }
+  #printable-receipt .receipt-print-stamp > span:first-child { font-size: 9pt !important; color: #475569 !important; }
+  #printable-receipt .receipt-print-stamp-box { display: block !important; height: 28px !important; border: 1px dashed #94a3b8 !important; border-radius: 6px !important; margin-top: 2px !important; }
+`;
+const RECEIPT_PRINT_STYLES = `
+@media print {
+${RECEIPT_PRINT_RULES}}
+${RECEIPT_PRINT_RULES.replaceAll('#printable-receipt', '#printable-receipt.receipt-pdf-compact')}
 `;
 
 export interface ReceiptCardProps {
@@ -275,6 +335,10 @@ export default function ReceiptCard({
   const isCancelled = appointment.status === 'CANCELLED';
   const isCompleted = appointment.status === 'COMPLETED';
 
+  // Print timestamp for the print-only footer (render-time, same moment as
+  // the header's extraction date). Shown ONLY in print / the generated PDF.
+  const printTimestamp = new Date().toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' });
+
   return (
     <div className="w-full space-y-4">
       {/* The Printable Receipt Card Frame */}
@@ -283,8 +347,8 @@ export default function ReceiptCard({
         id="printable-receipt"
         className="printable-receipt-card bg-white rounded-3xl border-2 border-teal-600/30 p-6 sm:p-8 space-y-5 shadow-xs relative overflow-hidden"
       >
-        {/* Hospital Official Branding Header */}
-        <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+        {/* Hospital Official Branding Header — full-width teal band in print */}
+        <div className="receipt-print-header flex items-center justify-between pb-4 border-b border-slate-200">
           <div className="flex items-center gap-3">
             <Image
               src="/logo-main.png"
@@ -298,19 +362,19 @@ export default function ReceiptCard({
               <h3 className="text-sm sm:text-base font-black text-[#124E4A] leading-tight">
                 مستشفى الأطفال التخصصي بالبحيرة
               </h3>
-              <p className="text-3xs sm:text-2xs text-slate-500 font-semibold mt-0.5">
+              <p className="receipt-print-subtitle text-3xs sm:text-2xs text-slate-500 font-semibold mt-0.5">
                 بوابة العيادات الخارجية — إيصال وتذكرة مراجعة الحجز
               </p>
             </div>
           </div>
           <div className="text-left font-mono">
-            <span className="text-[10px] text-slate-400 block font-semibold">تاريخ الاستخراج</span>
-            <span className="text-xs font-bold text-[#163C3A]">{new Date().toLocaleDateString('ar-EG')}</span>
+            <span className="receipt-print-date-label text-[10px] text-slate-400 block font-semibold">تاريخ الاستخراج</span>
+            <span className="receipt-print-date-value text-xs font-bold text-[#163C3A]">{new Date().toLocaleDateString('ar-EG')}</span>
           </div>
         </div>
 
         {/* Status Badge Strip */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
+        <div className="receipt-print-status flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 pb-4 border-b border-slate-100">
           <div>
             <h4 className="text-xs sm:text-sm font-extrabold text-[#124E4A]">
               بيانات إيصال الحجز الإلكتروني
@@ -345,15 +409,15 @@ export default function ReceiptCard({
         </div>
 
         {/* Patient and Clinic Details Grid (Full unmasked details; Guardian NID strictly omitted) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs py-1">
-          <div>
+        <div className="receipt-print-fields grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs py-1">
+          <div className="receipt-print-field">
             <span className="text-slate-400 block text-3xs font-semibold mb-0.5">اسم الطفل / المريض</span>
             <strong className="text-sm font-extrabold text-[#163C3A] block">
               {appointment.patientName}
             </strong>
           </div>
 
-          <div>
+          <div className="receipt-print-field">
             <span className="text-slate-400 block text-3xs font-semibold mb-0.5">رقم هاتف ولي الأمر المعتمد</span>
             <strong className="text-xs font-mono font-bold text-[#163C3A] block">
               {appointment.phoneNumber || phoneQuery}
@@ -361,7 +425,7 @@ export default function ReceiptCard({
           </div>
 
           {appointment.patientAge && (
-            <div>
+            <div className="receipt-print-field">
               <span className="text-slate-400 block text-3xs font-semibold mb-0.5">العمر</span>
               <strong className="text-xs font-bold text-[#163C3A] block">
                 {appointment.patientAge}
@@ -370,7 +434,7 @@ export default function ReceiptCard({
           )}
 
           {appointment.patientAddress && (
-            <div>
+            <div className="receipt-print-field">
               <span className="text-slate-400 block text-3xs font-semibold mb-0.5">العنوان المسجل</span>
               <strong className="text-xs font-bold text-[#163C3A] block">
                 {appointment.patientAddress}
@@ -378,21 +442,21 @@ export default function ReceiptCard({
             </div>
           )}
 
-          <div>
+          <div className="receipt-print-field">
             <span className="text-slate-400 block text-3xs font-semibold mb-0.5">العيادة التخصصية</span>
             <strong className="text-xs font-bold text-[#087F78] block">
               {appointment.clinicName}
             </strong>
           </div>
 
-          <div>
+          <div className="receipt-print-field">
             <span className="text-slate-400 block text-3xs font-semibold mb-0.5">الخدمة أو الفحص المطلوب</span>
             <strong className="text-xs font-bold text-[#163C3A] block">
               {appointment.serviceName || 'كشف واستشارة طبية'}
             </strong>
           </div>
 
-          <div className="sm:col-span-2 p-3.5 rounded-2xl bg-teal-50/70 border border-teal-100">
+          <div className="receipt-print-date sm:col-span-2 p-3.5 rounded-2xl bg-teal-50/70 border border-teal-100">
             <span className="text-3xs font-bold text-[#087F78] block mb-0.5">تاريخ وموعد الحضور</span>
             <p className="text-xs sm:text-sm font-bold text-[#124E4A]">
               {formatArabicDate(appointment.appointmentDate)} — الحضور صباحاً بأسبقية التسجيل في شباك الاستقبال بالمستشفى
@@ -402,7 +466,7 @@ export default function ReceiptCard({
 
         {/* Required Documents Section */}
         {appointment.requiredDocuments && appointment.requiredDocuments.length > 0 && (
-          <div className="pt-3 border-t border-slate-100 text-xs">
+          <div className="receipt-print-docs pt-3 border-t border-slate-100 text-xs">
             <span className="font-bold text-[#124E4A] flex items-center gap-1.5 mb-1.5">
               <FileText className="w-3.5 h-3.5 text-[#087F78]" />
               <span>الأوراق والمستندات المطلوبة عند الحضور:</span>
@@ -417,8 +481,8 @@ export default function ReceiptCard({
 
         {/* Service Instructions */}
         {appointment.serviceInstructions && (
-          <div className="pt-2 text-xs">
-            <div className="bg-teal-50/60 p-3 rounded-xl border border-teal-100/80 text-teal-950">
+          <div className="receipt-print-instructions pt-2 text-xs">
+            <div className="receipt-print-instructions-panel bg-teal-50/60 p-3 rounded-xl border border-teal-100/80 text-teal-950">
               <p className="font-bold text-[#124E4A] mb-1 flex items-center gap-1 text-2xs">
                 <Info className="w-3.5 h-3.5 text-[#087F78]" />
                 <span>تعليمات الخدمة والتحضير الطبي:</span>
@@ -435,9 +499,23 @@ export default function ReceiptCard({
           </div>
         )}
 
-        {/* Hospital Address Footer */}
-        <div className="pt-4 border-t border-slate-100 text-center text-3xs text-slate-400 leading-relaxed font-semibold">
+        {/* Hospital Address Footer — in print: address + print timestamp +
+            staff-signature / hospital-stamp boxes, anchored at the bottom
+            of the page by `margin-top: auto`. The timestamp and the
+            signature/stamp row are `hidden` on screen (print-only). */}
+        <div className="receipt-print-footer pt-4 border-t border-slate-100 text-center text-3xs text-slate-400 leading-relaxed font-semibold">
           أبو حمص – دمسنا – محافظة البحيرة • مستشفى الأطفال التخصصي
+          <div className="receipt-print-timestamp hidden">طُبع في: {printTimestamp}</div>
+          <div className="receipt-print-signatures hidden">
+            <div className="receipt-print-signature">
+              <span>توقيع الموظف</span>
+              <span className="receipt-print-signature-line" aria-hidden="true" />
+            </div>
+            <div className="receipt-print-stamp">
+              <span>ختم المستشفى</span>
+              <span className="receipt-print-stamp-box" aria-hidden="true" />
+            </div>
+          </div>
         </div>
 
         {/* Scoped print/PDF styles (last child so space-y margins stay on real

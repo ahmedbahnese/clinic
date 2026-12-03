@@ -9,29 +9,35 @@ const receiptCard = fs.readFileSync(path.join(root, 'components/ReceiptCard.tsx'
 const receiptPdf = fs.readFileSync(path.join(root, 'lib/receiptPdf.ts'), 'utf8');
 const globalsCss = fs.readFileSync(path.join(root, 'app/globals.css'), 'utf8');
 
-// Receipt PDF / one-page print fix (2026-12-03): Ahmed asked for the receipt
-// PDF to look better and print on ONE A4 page with all data in the same order
-// as on screen. Two paths render the same #printable-receipt DOM:
-// browser print (window.print + globals.css @media print, @page A4) and the
-// generated PDF (lib/receiptPdf.ts: html-to-image -> jsPDF).
+// Receipt print — professional full-width A4 layout (2026-12-03, second
+// iteration). Ahmed printed a real receipt from iOS Safari (browser print
+// → Save as PDF) after the one-page fix (PR #23) and reported: one page
+// works, but the content does NOT look like a professional hospital-clinic
+// booking receipt — it prints small and is hard to see.
 //
-// What was wrong:
-// - No print compaction: the receipt printed at screen sizing (p-6 sm:p-8,
-//   space-y-5, dead text-3xs/text-2xs labels from G1 rendering at the
-//   inherited size), so a full receipt overflowed one A4 page and Chrome
-//   fragmented/clipped it.
-// - The generated PDF sliced the image into full-page chunks by design
-//   (multi-page, slices cut text mid-glyph) AND measured the capture height
-//   at the live phone-narrow width, then scaled it up to 720 px — the canvas
-//   was mostly blank white space below the receipt, which the slice loop
-//   turned into extra (blank) pages.
-// - Dark-mode print was broken: the globals dark remaps (0,2,1 !important)
-//   beat the print card background rule (0,1,0).
+// His PDF (Safari.pdf) proves the mechanism — it contains NO vector text,
+// a single raster image 184.9 x 181.1 mm placed EXACTLY centred on the A4
+// sheet (offsets 12.5 mm left, 57.9 mm top = (210-184.9)/2, (297-181.1)/2):
+// iOS Safari print-to-PDF rasterizes the visible receipt and CENTRES the
+// raster on the page. So the blank top margin is not a positioning bug
+// (the card is already `position: absolute; top: 0` from globals.css) —
+// the card is simply much SHORTER than the page (~181 mm of 281 mm
+// printable height) and the short raster gets centred. The fix makes the
+// card fill the printable height (`min-height: 276mm`, flex column, footer
+// `margin-top: auto`). The narrow right column is Safari evaluating the
+// `sm:` breakpoint against the device width (~390px), not the paper — the
+// grid stays single-column in Safari print; the fix forces two columns
+// with an explicit `grid-template-columns: 1fr 1fr`. Type is now 9.5pt
+// labels / 11.5pt values / 16pt title, the header is a full-width teal
+// band, and the footer anchors the bottom (address + print timestamp +
+// staff-signature / hospital-stamp boxes, print-only).
 //
-// The fix: scoped <style> inside ReceiptCard.tsx (no globals.css change)
-// with @media print compact rules under #printable-receipt plus a
-// .receipt-pdf-compact class for the capture, and lib/receiptPdf.ts now
-// measures at the capture width and scales one image to fit one A4 page.
+// Both paths render the same #printable-receipt DOM: browser print
+// (window.print + globals.css @media print, @page A4) and the generated
+// PDF (lib/receiptPdf.ts: html-to-image -> jsPDF, fit to one page). The
+// print rules and the .receipt-pdf-compact rules are GENERATED from one
+// shared ruleset (RECEIPT_PRINT_RULES in ReceiptCard.tsx), so they cannot
+// drift apart.
 
 // --- §1 order: the on-screen receipt fields, in the order print must match.
 const FIELD_ORDER = [
@@ -44,7 +50,10 @@ const FIELD_ORDER = [
   'تاريخ وموعد الحضور', // date/time banner (full width)
   'الأوراق والمستندات المطلوبة عند الحضور', // documents (if any)
   'تعليمات الخدمة والتحضير الطبي', // instructions (if any)
-  'أبو حمص – دمسنا – محافظة البحيرة', // footer
+  'أبو حمص – دمسنا – محافظة البحيرة', // footer address
+  'طُبع في', // footer print timestamp (print-only)
+  'توقيع الموظف', // footer signature box (print-only)
+  'ختم المستشفى', // footer stamp box (print-only)
 ];
 
 test('ReceiptPdfPrint 1: the receipt renders every field in screen order', () => {
@@ -90,18 +99,32 @@ function compactBlock() {
   return receiptCard.slice(start);
 }
 
-test('ReceiptPdfPrint 3: compact print rules are scoped in ReceiptCard, both blocks in sync', () => {
+test('ReceiptPdfPrint 3: professional print rules are scoped in ReceiptCard, both blocks in sync', () => {
   assert.ok(receiptCard.includes('<style>{RECEIPT_PRINT_STYLES}</style>'), 'scoped <style> must render inside the card');
   const print = printBlock();
   const compact = compactBlock();
-  // Key compact values must appear in BOTH blocks (they must stay in sync).
-  for (const value of ['10px 14px', '8.5pt', '9pt', 'margin-top: 6px', '#e6f4f1', '#ffffff']) {
+  // Key professional-layout values must appear in BOTH blocks (they must stay in sync).
+  for (const value of ['12px 16px', '9.5pt', '11.5pt', '16pt', '276mm', '185mm', 'margin-left: auto', 'margin-right: auto', '#0f766e', '1fr 1fr', 'margin-top: auto', '#e6f4f1', '#ffffff', 'margin-bottom: 0']) {
     assert.ok(print.includes(value), `@media print block missing ${value}`);
     assert.ok(compact.includes(value), `.receipt-pdf-compact block missing ${value}`);
   }
+  // Space-y trap: Tailwind v4 space-y-5 puts the 1.25rem gap on
+  // margin-block-END (18.3px in print) of every child but the last, so
+  // zeroing margin-top alone leaves ~92px of phantom gaps and pushes the
+  // footer onto page 2. Both margins must be zeroed.
+  assert.ok(print.includes('margin-top: 0 !important; margin-bottom: 0 !important'), 'print block must zero both space-y margins');
+  assert.ok(compact.includes('margin-top: 0 !important; margin-bottom: 0 !important'), 'compact block must zero both space-y margins');
+  // The two blocks are GENERATED from one shared ruleset, so they cannot
+  // drift apart (the values above are checked in both anyway).
+  assert.ok(receiptCard.includes('const RECEIPT_PRINT_RULES'), 'print rules must live in one shared RECEIPT_PRINT_RULES string');
+  assert.ok(receiptCard.includes("replaceAll('#printable-receipt', '#printable-receipt.receipt-pdf-compact')"), 'compact block must be generated from the shared rules');
   // Dark-mode proof: ID-scoped rules beat the globals (0,2,1) remaps.
-  assert.ok(print.includes('#printable-receipt [class*="bg-teal-50"]'));
   assert.ok(print.includes('#printable-receipt [class*="bg-emerald-100"]'));
+  assert.ok(print.includes('#printable-receipt .receipt-print-header'));
+  // The header band must force its own colours (white on teal) with
+  // print-color-adjust so the band actually prints.
+  assert.ok(print.includes('#0f766e'), 'header band must be teal #0f766e');
+  assert.ok(print.includes('print-color-adjust: exact'), 'header band must request exact colour printing');
   // Scoping proof: globals.css carries no receipt compact rules (the roster
   // print agent owns globals.css concurrently; this fix must not touch it).
   assert.ok(!globalsCss.includes('receipt-pdf-compact'), 'globals.css must not contain receipt-pdf-compact');
@@ -115,6 +138,15 @@ test('ReceiptPdfPrint 4: on-screen receipt is unchanged', () => {
   // so a future reorder fails loudly in both places).
   assert.ok(receiptCard.indexOf('اسم الطفل / المريض') < receiptCard.indexOf('تاريخ وموعد الحضور'));
   assert.ok(receiptCard.indexOf('تاريخ وموعد الحضور') < receiptCard.indexOf('الأوراق والمستندات المطلوبة عند الحضور'));
+  // The new print-only footer elements are `hidden` on screen: the screen
+  // footer still shows only the address line, exactly as before.
+  assert.ok(receiptCard.includes('className="receipt-print-timestamp hidden"'), 'print timestamp must be hidden on screen');
+  assert.ok(receiptCard.includes('className="receipt-print-signatures hidden"'), 'signature/stamp row must be hidden on screen');
+  // The semantic print classes carry no screen styling of their own — they
+  // exist only for the scoped print rules (no Tailwind utilities named so).
+  for (const cls of ['receipt-print-header', 'receipt-print-fields', 'receipt-print-field', 'receipt-print-date', 'receipt-print-docs', 'receipt-print-instructions', 'receipt-print-footer']) {
+    assert.ok(receiptCard.includes(cls), `print class missing: ${cls}`);
+  }
 });
 
 // --- Generated PDF: one page by construction.
@@ -172,18 +204,26 @@ function oldHeightAtPhone({ docs, paras, paraLines }: ReceiptSize): number {
   return 48 + header + status + grid + documents + instructions + footer + 5 * 20;
 }
 
-// Compact sizing from the scoped rules: 10 px card padding, 6 px gaps,
-// 8.5 pt labels, 9 pt lists/instructions (line-height 1.35), 32 px logo,
-// 12 pt title, 8 px panel padding.
-function compactHeightAt720({ docs, paras, paraLines }: ReceiptSize): number {
-  const header = Math.max(32, 20 + 15 + 2) + 6; // logo vs title+subtitle, + 3+3
-  const status = Math.max(18 + 15, 25) + 6; // text block vs badge, + 3+3
-  const grid = (35 + 33 + 33) + 2 * 8 + (16 + 15 + 2 + 2 * 18); // 3 rows + gaps + banner
-  const documents = 3 + 22 + docs * 16 + (docs - 1) * 2;
-  const instructions = 3 + 16 + 20 + paras * (paraLines * 12 * 1.35) + (paras - 1) * 3;
-  const footer = 15 + 3;
-  return 20 + header + status + grid + documents + instructions + footer + 5 * 6;
+// Professional print sizing from the scoped rules: 12 px card padding
+// (bottom only — the header band bleeds over the top padding), flex gap
+// 10 px, 9.5 pt labels, 11.5 pt values (line-height 1.35), 16 pt title in
+// a teal band (40 px logo on a white chip), 12 pt date banner, 10 pt
+// lists/instructions (line-height 1.4), footer with a 28 px
+// signature/stamp row. Fields are two columns (3 rows); worst case
+// assumes the address cell wraps to 2 lines.
+function professionalHeightAt720({ docs, paras, paraLines }: ReceiptSize): number {
+  const header = Math.max(40, 27 + 2 + 17) + 20; // logo vs title+subtitle, + band padding
+  const status = Math.max(21 + 2 + 17, 28) + 8; // text block vs badge, + pb
+  const grid = (51 + 51 + 72) + 2 * 10 + 10 + 76; // 3 rows (one 2-line cell) + gaps + banner
+  const documents = 12 + 19 + 6 + docs * 18.7 + (docs - 1) * 3;
+  const instructions = 8 + 20 + 19 + 4 + paras * (paraLines * 18.7) + (paras - 1) * 6;
+  const footer = 10 + 44 + 8 + 16 + 15; // pt + signature/stamp row + gaps + address + timestamp
+  return 12 + header + status + grid + documents + instructions + footer + 5 * 10;
 }
+
+// The card's min-height in the print/compact rules, in CSS px at the
+// 720 px capture width: 276 mm * (96 px / 25.4 mm).
+const MIN_HEIGHT_PX = Math.ceil(276 * (96 / 25.4));
 
 function pagesForCaptureHeight(captureHeightPx: number): number {
   // pixelRatio 2 -> natural height is 2x; sourcePixelsPerMm = 1440/185.
@@ -191,28 +231,40 @@ function pagesForCaptureHeight(captureHeightPx: number): number {
   return Math.ceil(heightMm / PDF_CONTENT_H_MM);
 }
 
-test('ReceiptPdfPrint 6: height budget — compacted worst case fits one A4 page with margin', () => {
+test('ReceiptPdfPrint 6: height budget — professional worst case fits one A4 page, min-height fills it', () => {
   const worst = { docs: 6, paras: 6, paraLines: 2 }; // all optional fields + long lists
   const typical = { docs: 3, paras: 3, paraLines: 2 };
-  const compactWorstMm = compactHeightAt720(worst) * MM_PER_PX;
-  const compactTypicalMm = compactHeightAt720(typical) * MM_PER_PX;
-  const oldWorstMm = oldHeightAt720(worst) * MM_PER_PX;
+  const worstPx = professionalHeightAt720(worst);
+  const typicalPx = professionalHeightAt720(typical);
+  const worstMm = worstPx * MM_PER_PX;
+  const worstCssMm = worstPx * (25.4 / 96);
 
-  assert.ok(compactWorstMm < 200, `compact worst case ${compactWorstMm.toFixed(0)} mm must fit with margin`);
-  assert.ok(compactWorstMm < PDF_CONTENT_H_MM, 'compact worst case must fit the 272 mm PDF content height');
-  assert.ok(compactTypicalMm < PDF_CONTENT_H_MM, 'compact typical receipt must fit one page');
-  assert.ok(compactWorstMm < oldWorstMm, 'compaction must actually shrink the receipt');
-  assert.ok(compactWorstMm < PRINTABLE_H_MM, 'compact worst case must also fit the 281 mm browser-print height');
+  // The content itself must fit the min-height (so the card never grows
+  // past it) and both page boxes.
+  assert.ok(worstPx <= MIN_HEIGHT_PX, `professional worst case ${worstPx} px must fit the 276 mm min-height (${MIN_HEIGHT_PX} px)`);
+  assert.ok(worstMm < PDF_CONTENT_H_MM, `worst case ${worstMm.toFixed(0)} mm must fit the 272 mm PDF content height`);
+  assert.ok(worstCssMm < PRINTABLE_H_MM, `worst case ${worstCssMm.toFixed(0)} mm must fit the 281 mm browser-print height`);
+  assert.ok(typicalPx < worstPx, 'typical receipt must be shorter than the worst case');
+  // The min-height fills the page: the captured PDF image is 268 mm of the
+  // 272 mm content height (98.5%), so the generated PDF is not a small
+  // centred image any more.
+  const minHeightPdfMm = MIN_HEIGHT_PX * MM_PER_PX;
+  assert.ok(minHeightPdfMm > PDF_CONTENT_H_MM * 0.95, `min-height must fill the PDF page (got ${minHeightPdfMm.toFixed(0)} mm of ${PDF_CONTENT_H_MM} mm)`);
 });
 
-test('ReceiptPdfPrint 7: the old phone-measured capture made 3 pages; the new measure makes 1', () => {
+test('ReceiptPdfPrint 7: the old phone-measured capture made 3 pages; the new min-height capture makes 1', () => {
   const worst = { docs: 6, paras: 6, paraLines: 3 }; // long lines wrap 3x on a phone
   // Old code: measure the phone-narrow height, scale it up to 720 px.
   const oldCaptureHeight = Math.ceil(oldHeightAtPhone(worst) * (720 / 360));
   assert.ok(pagesForCaptureHeight(oldCaptureHeight) >= 2, `old phone capture was ${pagesForCaptureHeight(oldCaptureHeight)} pages`);
-  // New code: measure at the capture width (compacted), +8 px guard.
-  const newCaptureHeight = compactHeightAt720({ docs: 6, paras: 6, paraLines: 2 }) + 8;
+  // New code: the capture height is the min-height (the content is shorter),
+  // +8 px guard. The fit-to-one-page scaling keeps it exactly 1 page at
+  // near-full size (scale >= 0.98), so the PDF fills the page.
+  const newCaptureHeight = Math.max(professionalHeightAt720({ docs: 6, paras: 6, paraLines: 2 }), MIN_HEIGHT_PX) + 8;
   assert.equal(pagesForCaptureHeight(newCaptureHeight), 1, 'new capture must be exactly 1 page');
+  const newHeightMm = (newCaptureHeight * 2) / (1440 / 185);
+  const fitScale = Math.min(1, PDF_CONTENT_H_MM / newHeightMm);
+  assert.ok(fitScale >= 0.98, `fit scale must stay near 1 so the PDF fills the page (got ${fitScale.toFixed(3)})`);
 });
 
 test('ReceiptPdfPrint 8: fit-to-one-page scale never upscales and caps at the content box', () => {
