@@ -29,6 +29,10 @@ body {
   color: var(--main-text);
   min-height: 100vh;
   direction: rtl;
+  /* Safety net for carousel side peeks (negative offsets) and any future
+     wide element: clip horizontal overflow without breaking `position:
+     sticky` (unlike overflow-x: hidden). */
+  overflow-x: clip;
 }
 
 /* Custom scrollbar for clean hospital interface */
