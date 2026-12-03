@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { toBlob } from 'html-to-image';
 import {
   Printer,
   Download,
@@ -19,7 +18,7 @@ import {
 } from 'lucide-react';
 import { Appointment } from '@/types';
 import { formatArabicDate } from '@/lib/rules';
-import { createReceiptPdf } from '@/lib/receiptPdf';
+import { createReceiptPdf, captureReceiptImage } from '@/lib/receiptPdf';
 
 /**
  * Receipt print/PDF — professional full-width A4 layout (2026-12-03).
@@ -249,16 +248,22 @@ export default function ReceiptCard({
     window.print();
   };
 
+  // The downloaded PNG must be the SAME professional print layout as the
+  // generated PDF and the browser-print PDF («زيه بالظبط», Ahmed 2026-12-03):
+  // teal header band, two-column grid, footer with signature/stamp — NOT
+  // the on-screen phone card. The old code captured the live card as-is
+  // (no compact class), so the image came out single-column, without the
+  // header band or the print-only footer. It now goes through the same
+  // shared capture as the PDF (lib/receiptPdf.ts: captureReceiptImage) —
+  // the compact class + 720 px capture width — so the PNG is pixel-for-
+  // pixel the image embedded in the generated PDF, differing only in
+  // medium (raw PNG vs the same image centred on an A4 page).
   const createReceiptBlob = async () => {
     if (!cardRef.current) throw new Error('Receipt is not available');
     await waitForReceiptImages();
-    const blob = await toBlob(cardRef.current, {
-      cacheBust: true,
-      backgroundColor: '#ffffff',
-      pixelRatio: 2,
-      skipFonts: true,
-    });
-    if (!blob) throw new Error('Receipt image could not be generated');
+    const png = await captureReceiptImage(cardRef.current);
+    const blob = await (await fetch(png)).blob();
+    if (!blob || blob.size === 0) throw new Error('Receipt image could not be generated');
     return blob;
   };
 
@@ -351,7 +356,7 @@ export default function ReceiptCard({
         <div className="receipt-print-header flex items-center justify-between pb-4 border-b border-slate-200">
           <div className="flex items-center gap-3">
             <Image
-              src="/logo-main.png"
+              src="/bsch-logo.jpg"
               alt="شعار مستشفى الأطفال التخصصي بالبحيرة"
               width={52}
               height={52}

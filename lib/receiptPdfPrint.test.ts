@@ -274,3 +274,79 @@ test('ReceiptPdfPrint 8: fit-to-one-page scale never upscales and caps at the co
   assert.ok(Math.abs(scale(400) - 272 / 400) < 1e-9, 'a tall receipt scales to exactly the content height');
   assert.equal(400 * scale(400), 272, 'scaled tall receipt is exactly one page tall');
 });
+
+// --- Header logo: the circular BSCH logo (Ahmed 2026-12-03 23:36 EET).
+// Ahmed approved the PR #27 PDF design («كويس اوي شكل الايصال pdf») and
+// asked for the square next to the hospital name («المربع اللي بجانب اسم
+// المستشفي») to hold the new circular BSCH logo he sent — green ring,
+// «Beheira Specialized Children's Hospital» + «مستشفى الأطفال التخصصي
+// بالبحيرة», red roof, cross + leaf, «BSCH», blue ribbon «قوتنا في
+// خدمتنا». The old logo-main.png lockup is gone from the receipt header
+// (the booking/track page headers are page branding, NOT the receipt —
+// they keep logo-main.png and are out of scope here).
+function jpegDimensions(buffer: Buffer): { width: number; height: number } {
+  assert.equal(buffer[0], 0xff, 'logo must be a JPEG (SOI marker)');
+  assert.equal(buffer[1], 0xd8, 'logo must be a JPEG (SOI marker)');
+  let offset = 2;
+  while (offset < buffer.length) {
+    assert.equal(buffer[offset], 0xff, 'logo JPEG markers must be well-formed');
+    const marker = buffer[offset + 1];
+    const length = buffer.readUInt16BE(offset + 2);
+    // SOF0/SOF2 carry the dimensions (height then width, big-endian).
+    if (marker === 0xc0 || marker === 0xc2) {
+      return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+    }
+    offset += 2 + length;
+  }
+  throw new Error('logo JPEG has no SOF marker');
+}
+
+test('ReceiptPdfPrint 9: receipt header shows the new circular BSCH logo', () => {
+  // The header <Image> points at the new logo file, nowhere at the old one.
+  assert.ok(receiptCard.includes('src="/bsch-logo.jpg"'), 'receipt header must use /bsch-logo.jpg');
+  assert.ok(!receiptCard.includes('/logo-main.png'), 'receipt must not reference the old logo-main.png anywhere');
+  // The logo file exists in public/ and is Ahmed's image: a 338x324 JPEG.
+  const logoPath = path.join(root, 'public/bsch-logo.jpg');
+  assert.ok(fs.existsSync(logoPath), 'public/bsch-logo.jpg must exist');
+  const logo = fs.readFileSync(logoPath);
+  assert.ok(logo.length > 10000, `logo file must be the real image (got ${logo.length} bytes)`);
+  const dims = jpegDimensions(logo);
+  assert.deepEqual(dims, { width: 338, height: 324 }, 'logo must be Ahmed’s 338x324 circular BSCH image');
+  // The white chip that frames the logo in the teal header band is unchanged.
+  const print = printBlock();
+  assert.ok(print.includes('#printable-receipt .receipt-print-header img'), 'print rules must still style the header logo chip');
+  assert.ok(print.includes('width: 40px !important; height: 40px !important'), 'header logo chip stays 40x40 in print');
+  assert.ok(print.includes('background: #ffffff !important'), 'header logo chip stays a white square');
+});
+
+// --- Downloaded PNG: «الصورة تتطلع زيه بالظبط» (Ahmed 2026-12-03 23:36).
+// The downloaded PNG («حفظ/مشاركة كصورة») used to capture the live card
+// as-is — the on-screen phone card (single column, no teal band, no
+// print-only footer) — while the generated PDF captures the professional
+// print layout via the .receipt-pdf-compact class. Both must now go
+// through ONE shared capture (captureReceiptImage in lib/receiptPdf.ts),
+// so the PNG is pixel-for-pixel the image embedded in the generated PDF.
+test('ReceiptPdfPrint 10: downloaded PNG uses the same compact capture as the generated PDF', () => {
+  // One shared capture path, exported from lib/receiptPdf.ts.
+  assert.ok(receiptPdf.includes('export async function captureReceiptImage'), 'receiptPdf.ts must export captureReceiptImage');
+  assert.ok(receiptPdf.includes('export async function createReceiptPdf'), 'createReceiptPdf must still exist');
+  // The PDF path uses the shared capture (no second, separate capture).
+  assert.ok(receiptPdf.includes('await captureReceiptImage(receiptElement)'), 'createReceiptPdf must use captureReceiptImage');
+  assert.equal(receiptPdf.split('toPng(receiptElement,').length - 1, 1, 'there must be exactly one toPng capture — inside captureReceiptImage');
+  // The shared capture toggles the compact class with a finally, and
+  // measures at the capture width (test 5 asserts the same for the file;
+  // here the point is that the toggle lives in the SHARED helper).
+  const helperStart = receiptPdf.indexOf('export async function captureReceiptImage');
+  const helperEnd = receiptPdf.indexOf('export async function createReceiptPdf');
+  const helper = receiptPdf.slice(helperStart, helperEnd);
+  assert.ok(helper.includes("classList.add('receipt-pdf-compact')"), 'shared capture must toggle the compact class on');
+  assert.ok(helper.includes('finally'), 'shared capture must remove the class in a finally');
+  assert.ok(helper.includes('receiptElement.style.width = `${EXPORT_CAPTURE_WIDTH}px`'), 'shared capture must measure at the capture width');
+  // The PNG download path in ReceiptCard uses the shared capture and
+  // converts its data URL to a Blob — it must NOT capture the raw card.
+  assert.ok(receiptCard.includes("import { createReceiptPdf, captureReceiptImage } from '@/lib/receiptPdf'"), 'ReceiptCard must import captureReceiptImage');
+  assert.ok(receiptCard.includes('await captureReceiptImage(cardRef.current)'), 'image download must go through captureReceiptImage');
+  assert.ok(receiptCard.includes('fetch(png)'), 'image download must convert the captured data URL to a Blob');
+  assert.ok(!receiptCard.includes("from 'html-to-image'"), 'ReceiptCard must not capture directly with html-to-image any more');
+  assert.ok(!receiptCard.includes('toBlob(cardRef.current'), 'no raw-card toBlob capture may remain');
+});
