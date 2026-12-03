@@ -6,6 +6,8 @@ import {
   buildRosterPrintHtml,
   getRosterStatusFilterLabel,
   escapeHtml,
+  rosterImageFileName,
+  downloadRosterImage,
   type RosterPrintMeta,
 } from './printRoster.ts';
 import type { Appointment } from '../types/index.ts';
@@ -116,9 +118,10 @@ test('PrintRoster 5: user-derived strings are escaped in the print document', ()
 
 const DASH = 'app/staff/(protected)/dashboard/page.tsx';
 
-test('PrintRoster 6: dashboard handler prints via a fresh window in standalone mode, with a window.print() fallback', () => {
+test('PrintRoster 6: dashboard opens the roster in a fresh window in standalone mode, with a window.print() fallback', () => {
   const src = read(DASH);
-  assert.ok(src.includes('handlePrintRoster'), 'handler exists');
+  assert.ok(src.includes('buildRosterPrintDocument'), 'roster document builder exists');
+  assert.ok(src.includes('openRosterWindow'), 'fresh-window opener exists');
   assert.ok(src.includes("window.open('', '_blank')"), 'opens a fresh print window');
   assert.ok(
     src.includes('buildRosterPrintHtml(displayedAppointments,'),
@@ -128,8 +131,7 @@ test('PrintRoster 6: dashboard handler prints via a fresh window in standalone m
   assert.ok(src.includes('printWindow.document.close()'), 'new document closed before printing');
   assert.ok(src.includes('printWindow.print()'), 'print() is called on the new window, not the PWA page');
   assert.ok(src.includes("if (!printWindow)"), 'popup-blocked case is handled');
-  assert.ok(src.includes('onClick={handlePrintRoster}'), 'button uses the handler');
-  assert.ok(!src.includes('onClick={() => window.print()}'), 'no bare window.print() left on the print button');
+  assert.ok(src.includes('handleRosterPrintPdf'), 'print-PDF action exists');
   assert.ok(src.includes("window.matchMedia('(display-mode: standalone)')"), 'standalone detection via display-mode');
   assert.ok(src.includes('standalone?: boolean'), 'standalone detection via navigator.standalone');
   assert.ok(src.includes("isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'"), 'button label tells standalone users a print window opens');
@@ -155,4 +157,98 @@ test('PrintRoster 8: print CSS keeps the fallback in-page roster visible', () =>
   );
   assert.ok(css.includes('display: block !important'), 'roster is displayed in print despite the hidden class');
   assert.ok(css.includes('.printable-roster-sheet thead'), 'table header repeats across printed pages');
+});
+
+// Ahmed 2026-12-03 22:33 EET: «بيفتح صفحة الكشف بس مفيش زر غلق او طباعة
+// عاوز من الاول بيختار فتح او تحميل وطباعة pdf او تحميل كصورة» — the opened
+// window had no close/print buttons, and there was no up-front choice. The
+// print button now opens a menu with three actions, and the opened window
+// carries its own toolbar (close + print, hidden on paper).
+
+test('PrintRoster 9: the print button opens a choice menu with the three actions', () => {
+  const src = read(DASH);
+  assert.ok(src.includes('rosterMenuOpen'), 'menu open state exists');
+  assert.ok(src.includes('aria-haspopup="menu"'), 'button announces the menu');
+  assert.ok(src.includes('role="menu"'), 'menu has the menu role');
+  assert.ok(src.includes('role="menuitem"'), 'menu items have the menuitem role');
+  assert.ok(src.includes('handleRosterOpen'), 'open action exists');
+  assert.ok(src.includes('handleRosterPrintPdf'), 'print-PDF action exists');
+  assert.ok(src.includes('handleRosterDownloadImage'), 'download-as-image action exists');
+  assert.ok(src.includes('>فتح<'), 'open choice is offered');
+  assert.ok(src.includes('>طباعة PDF<'), 'print-PDF choice is offered');
+  assert.ok(src.includes("'تحميل كصورة'"), 'download-as-image choice is offered (busy-state label)');
+  assert.ok(src.includes('onClick={handleRosterOpen}'), 'open choice is wired');
+  assert.ok(src.includes('onClick={handleRosterPrintPdf}'), 'print-PDF choice is wired');
+  assert.ok(src.includes('onClick={handleRosterDownloadImage}'), 'download choice is wired');
+  assert.ok(src.includes('ChevronDown'), 'button signals a menu');
+  assert.ok(!src.includes('onClick={handlePrintRoster}'), 'the old single-action handler is gone');
+  assert.ok(!src.includes('const handlePrintRoster'), 'the old single-action handler is gone');
+});
+
+test('PrintRoster 10: the opened roster window has a close + print toolbar that is hidden in print', () => {
+  const html = buildRosterPrintHtml(audiologyApts, meta());
+  assert.ok(html.includes('roster-toolbar'), 'toolbar is in the document');
+  assert.ok(html.includes('data-roster-action="close"'), 'close button is in the toolbar');
+  assert.ok(html.includes('data-roster-action="print"'), 'print button is in the toolbar');
+  assert.ok(html.includes('>إغلاق<'), 'close button label');
+  assert.ok(html.includes('>طباعة<'), 'print button label');
+  assert.ok(html.includes('@media print'), 'print rules exist');
+  assert.ok(
+    html.includes('.roster-toolbar') && html.includes('display: none !important'),
+    'toolbar is hidden in the printout',
+  );
+  assert.ok(html.includes('window.close()'), 'close button closes the window');
+  assert.ok(html.includes('window.print()'), 'print button prints the window');
+  assert.equal(
+    html.split('<script').length - 1,
+    1,
+    'exactly one script block (the toolbar wiring) — no user data in scripts',
+  );
+  assert.ok(
+    html.indexOf('<div class="roster-toolbar">') < html.indexOf('<div class="roster-header">'),
+    'toolbar markup sits above the roster, not inside the printed sheet',
+  );
+});
+
+test('PrintRoster 11: download-as-image produces a PNG download from the on-screen sheet', async () => {
+  assert.equal(
+    rosterImageFileName('ALL', '2026-12-14'),
+    'BSCH-Roster-ALL-2026-12-14.png',
+    'file name carries clinic + date',
+  );
+  assert.equal(
+    rosterImageFileName('clinic a/x', '2026/12/14'),
+    'BSCH-Roster-clinicax-20261214.png',
+    'file name is sanitised to a safe download name',
+  );
+  assert.equal(
+    rosterImageFileName('', ''),
+    'BSCH-Roster-ALL-roster.png',
+    'empty inputs fall back safely',
+  );
+
+  const src = read(DASH);
+  assert.ok(src.includes('id="printable-roster-sheet"'), 'sheet has a stable id for capture');
+  assert.ok(
+    src.includes("document.getElementById('printable-roster-sheet')"),
+    'image action captures the on-screen roster sheet',
+  );
+  assert.ok(
+    src.includes('downloadRosterImage(') && src.includes('rosterImageFileName(selectedClinic, formatLocalDate())'),
+    'image action downloads with the clinic + date file name',
+  );
+  assert.ok(src.includes('rosterImageBusy'), 'image action shows a busy state while capturing');
+
+  const lib = read('lib/printRoster.ts');
+  assert.ok(lib.includes("await import('html-to-image')"), 'capture reuses html-to-image (no new library)');
+  assert.ok(lib.includes('toPng(sheetElement'), 'sheet is captured to PNG');
+  assert.ok(lib.includes('link.download = fileName'), 'capture triggers a file download');
+  assert.ok(lib.includes("sheetElement.style.left = '-10000px'"), 'hidden sheet is laid out off-screen for capture');
+  assert.ok(lib.includes('} finally {'), 'inline styles are restored after capture');
+
+  await assert.rejects(
+    () => downloadRosterImage({ isConnected: false } as unknown as HTMLElement, 'x.png'),
+    /الكشف غير ظاهر/,
+    'detached sheet is rejected before any capture',
+  );
 });
