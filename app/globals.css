@@ -29,10 +29,6 @@ body {
   color: var(--main-text);
   min-height: 100vh;
   direction: rtl;
-  /* Safety net for carousel side peeks (negative offsets) and any future
-     wide element: clip horizontal overflow without breaking `position:
-     sticky` (unlike overflow-x: hidden). */
-  overflow-x: clip;
 }
 
 /* Custom scrollbar for clean hospital interface */
@@ -137,6 +133,13 @@ html[data-theme="dark"] [class~="bg-orange-100"] {
 html[data-theme="dark"] [class~="from-white"] {
   --tw-gradient-from: #142624 var(--tw-gradient-from-position) !important;
   --tw-gradient-to: rgb(20 38 36 / 0) var(--tw-gradient-to-position) !important;
+}
+
+/* The booking card gradient has a white middle stop (via-white) that the
+   from/to overrides above never remap — without this, dark mode shows a
+   white band across the card (H2). */
+html[data-theme="dark"] [class~="via-white"] {
+  --tw-gradient-via: #142624 !important;
 }
 
 html[data-theme="dark"] [class~="to-[#EFF8F7]"] {

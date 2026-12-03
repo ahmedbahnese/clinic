@@ -1055,7 +1055,6 @@ function NewAppointmentForm() {
                           </option>
                         ))}
                       </select>
-                      <Calendar className="absolute left-3.5 top-3.5 w-4 h-4 text-slate-400 pointer-events-none" />
                     </div>
 
                     {activeService && !activeService.isWalkInOnly && (

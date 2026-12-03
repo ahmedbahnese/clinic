@@ -73,7 +73,7 @@ export default function StaffLoginPage() {
     <div className="min-h-screen bg-[#F6F9FB] flex flex-col justify-between p-4 sm:p-6 text-right" suppressHydrationWarning>
       
       {/* Top Bar with Return Link */}
-      <div className="w-full max-w-[1100px] mx-auto flex items-center justify-between">
+      <div className="w-full max-w-[1100px] mx-auto flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-[#79C7C1]/50 bg-white text-xs font-semibold text-[#087F78] hover:bg-emerald-50 transition-colors shadow-2xs"
@@ -85,7 +85,7 @@ export default function StaffLoginPage() {
 
         <div className="flex items-center gap-2 text-xs font-bold text-[#124E4A]">
           <ShieldCheck className="w-4 h-4 text-[#087F78]" />
-          <span>بوابة الدخول الموحدة لموظفي المستشفى</span>
+          <span className="hidden sm:inline">بوابة الدخول الموحدة لموظفي المستشفى</span>
         </div>
       </div>
 
@@ -170,7 +170,7 @@ export default function StaffLoginPage() {
       </div>
 
       {/* Footer info */}
-      <div className="text-center text-2xs text-[#8493A6] py-3 flex items-center justify-center gap-4">
+      <div className="text-center text-[10px] leading-relaxed text-[#8493A6] py-3 px-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
         <span>نظام تأمين الوصول الموحد — مستشفى الأطفال التخصصي بالبحيرة</span>
         <Link href="/" className="text-[#087F78] hover:underline">
           بوابة المرضى الخارجية
