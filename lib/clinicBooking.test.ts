@@ -9,7 +9,7 @@ import {
 } from './clinicBooking.ts';
 
 const PLATFORM_START = '2026-12-14';
-const AUDIOLOGY_START = '2027-02-11';
+const AUDIOLOGY_START = '2027-02-22';
 
 test('Audiology returns no dates while its first date is outside the 180-day window', () => {
   assert.deepEqual(
@@ -19,18 +19,18 @@ test('Audiology returns no dates while its first date is outside the 180-day win
 });
 
 test('Audiology first date appears when it enters the 180-day window', () => {
-  const dates = getClinicBookingDateRange('2026-08-15', PLATFORM_START, AUDIOLOGY_START);
-  assert.deepEqual(dates, ['2027-02-11']);
-  assert.equal(getLatestClinicBookingDate('2026-08-15'), dates.at(-1));
+  const dates = getClinicBookingDateRange('2026-08-26', PLATFORM_START, AUDIOLOGY_START);
+  assert.deepEqual(dates, ['2027-02-22']);
+  assert.equal(getLatestClinicBookingDate('2026-08-26'), dates.at(-1));
 });
 
 test('Audiology first date is bookable in advance from December (no creation-date gate)', () => {
-  // Ahmed 2026-12-03: the first appointment stays 2027-02-11, but booking
+  // Ahmed 2026-12-03: the first appointment stays 2027-02-22, but booking
   // for it opens now — the list must already contain it on 2026-12-03.
   const dates = getClinicBookingDateRange('2026-12-03', PLATFORM_START, AUDIOLOGY_START);
   assert.equal(dates[0], AUDIOLOGY_START);
   assert.equal(dates.at(-1), '2027-06-01');
-  assert.equal(dates.length, 111);
+  assert.equal(dates.length, 100);
 });
 
 test('Audiology window stays rolling and never exposes dates before the configured first date', () => {
@@ -50,12 +50,12 @@ test('Clinics without a clinic-specific date retain the existing platform date r
 test('The server-side minimum-date check blocks earlier days but allows the first and later days', () => {
   assert.equal(isBeforeClinicBookingStartDate('2027-02-10', AUDIOLOGY_START), true);
   assert.equal(isBeforeClinicBookingStartDate(AUDIOLOGY_START, AUDIOLOGY_START), false);
-  assert.equal(isBeforeClinicBookingStartDate('2027-02-12', AUDIOLOGY_START), false);
+  assert.equal(isBeforeClinicBookingStartDate('2027-02-23', AUDIOLOGY_START), false);
   assert.equal(isBeforeClinicBookingStartDate('2027-02-10'), false);
 });
 
 test('The start date is formatted in Egyptian day/month/year order', () => {
-  assert.equal(formatClinicBookingStartDate(AUDIOLOGY_START), '11/02/2027');
+  assert.equal(formatClinicBookingStartDate(AUDIOLOGY_START), '22/02/2027');
   assert.equal(formatClinicBookingStartDate('not-a-date'), '');
 });
 

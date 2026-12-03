@@ -19,16 +19,20 @@ export async function POST(
       );
     }
 
-    if (staffUser.role !== 'ADMIN' && staffUser.role !== 'RECEPTIONIST') {
+    // Role matrix (2026-12-03): ADMIN reviews all; general RECEPTIONIST
+    // (no clinic / 'general' / 'all') reviews all clinics; a receptionist
+    // with a real clinicId is confined to it (enforced in the service/RPC);
+    // DOCTOR reviews only their own clinic and needs a clinic assigned.
+    if (staffUser.role !== 'ADMIN' && staffUser.role !== 'RECEPTIONIST' && staffUser.role !== 'DOCTOR') {
       return NextResponse.json(
-        { error: 'غير مصرح لهذا الدور بمراجعة طلبات الإلغاء. المراجعة مخصصة لموظفي الاستقبال وإدارة النظام فقط.' },
+        { error: 'غير مصرح لهذا الدور بمراجعة طلبات الإلغاء. المراجعة مخصصة لموظفي الاستقبال وأطباء العيادات وإدارة النظام فقط.' },
         { status: 403 }
       );
     }
 
-    if (staffUser.role === 'RECEPTIONIST' && (!staffUser.clinicId || staffUser.clinicId.trim() === '')) {
+    if (staffUser.role === 'DOCTOR' && (!staffUser.clinicId || staffUser.clinicId.trim() === '')) {
       return NextResponse.json(
-        { error: 'غير مصرح لموظف الاستقبال غير المعين على عيادة بمراجعة طلبات الإلغاء.' },
+        { error: 'غير مصرح للطبيب غير المعين على عيادة بمراجعة طلبات الإلغاء.' },
         { status: 403 }
       );
     }

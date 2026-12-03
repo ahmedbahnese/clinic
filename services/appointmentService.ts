@@ -62,7 +62,7 @@ const INITIAL_CLINICS: Clinic[] = [
   { id: 'neuro', name: 'عيادة النفسية والعصبية', description: 'تقييم ومتابعة الحالات النفسية والعصبية وتأخر التطور والكلام.', location: 'مبنى العيادات الخارجية', workingHours: '08:30-14:00', daysOfWeek: [6], maxDailySlots: 15, slotDurationMinutes: 10, requiredDocuments: [], instructions: '', isActive: true, isHospitalConfirmed: true },
   { id: 'dentistry', name: 'عيادة الأسنان', description: 'خدمات خلع وحشو أسنان الأطفال.', location: 'مبنى العيادات الخارجية', workingHours: '08:30-14:00', daysOfWeek: [0, 1, 2, 3, 4, 6], maxDailySlots: 4, slotDurationMinutes: 15, requiredDocuments: ['صورة بطاقة الأب أو الأم'], instructions: '', isActive: true, isHospitalConfirmed: true },
   { id: 'echo', name: 'عيادة الإيكو', description: 'فحص الإيكو للأطفال حسب تحويل وتقييم عيادة القلب.', location: 'أمام عيادة القلب بالدور الرابع', workingHours: '08:30-14:00', daysOfWeek: [0, 1, 2, 3, 4, 6], maxDailySlots: 5, slotDurationMinutes: 20, requiredDocuments: [], instructions: 'للأطفال من 6 شهور حتى 3 سنوات: يجب أن يكون الطفل خاليًا من أعراض البرد.\nالتأكد من عدم وجود كحة أو رشح/نزلة برد أو ارتفاع درجة الحرارة.\nليلة الاختبار: نوم الطفل الساعة 12 مساءً وإيقاظه الساعة 4 فجراً وعدم السماح له بالنوم حتى الوصول للمستشفى حتى يمكنه النوم أثناء الفحص عند الحاجة وتهيئته للاختبار.\nالحضور للمستشفى مبكرًا الساعة 8:30 صباحًا أمام عيادة القلب بالدور الرابع.\nإحضار كلورال هيدرات 10% إذا قرر الطبيب استخدامه، ويُعطى فقط تحت إشراف طبيب عيادة القلب حسب الحالة.', isActive: true, isHospitalConfirmed: true },
-  { id: 'audiology', name: 'عيادة السمعيات', description: 'خدمات رسم السمع الإلكتروني وفحوصات ضغط الأذن وحالات مبادرة السمع.', location: 'مبنى العيادات الخارجية', workingHours: '08:30-14:00', daysOfWeek: [0, 1, 2, 3, 4, 6], maxDailySlots: 20, slotDurationMinutes: 15, requiredDocuments: ['إحضار جواب التأمين أو إيصال الدفع'], bookingStartDate: '2027-02-11', instructions: AUDIOLOGY_GENERAL_INSTRUCTIONS, isActive: true, isHospitalConfirmed: true },
+  { id: 'audiology', name: 'عيادة السمعيات', description: 'خدمات رسم السمع الإلكتروني وفحوصات ضغط الأذن وحالات مبادرة السمع.', location: 'مبنى العيادات الخارجية', workingHours: '08:30-14:00', daysOfWeek: [0, 1, 2, 3, 4, 6], maxDailySlots: 20, slotDurationMinutes: 15, requiredDocuments: ['إحضار جواب التأمين أو إيصال الدفع'], bookingStartDate: '2027-02-22', instructions: AUDIOLOGY_GENERAL_INSTRUCTIONS, isActive: true, isHospitalConfirmed: true },
 ];
 
 function getTodayDateString(): string {
@@ -72,6 +72,9 @@ function getTodayDateString(): string {
 const INITIAL_SERVICES: ClinicService[] = [
   { id: 'gi_first_visit', clinicId: 'gi', name: 'كشف أول مرة', requiredDocuments: ['صورة بطاقة الأب والأم', 'شهادة ميلاد كمبيوتر', 'تقارير الطفل'], instructions: 'يرجى إحضار المستندات والتقارير المذكورة عند الحضور.', maxDailyCapacity: 40, isWalkInOnly: false, isActive: true, displayOrder: 1 },
   { id: 'gi_follow_up', clinicId: 'gi', name: 'متابعة', requiredDocuments: ['صورة بطاقة الأب والأم', 'شهادة ميلاد كمبيوتر', 'تقارير الطفل'], instructions: 'يرجى إحضار المستندات والتقارير المذكورة عند الحضور.', maxDailyCapacity: 40, isWalkInOnly: false, isActive: true, displayOrder: 2 },
+  // Mirrors the live GI follow-up service (srv_gi_1794656149464): exception-only,
+  // bookable/transferable only on 2027-02-22, capacity 200. Mock seed only.
+  { id: 'srv_gi_1794656149464', clinicId: 'gi', name: 'متابعة المترددين', requiredDocuments: ['صورة بطاقة الأب والأم', 'شهادة ميلاد كمبيوتر', 'تقارير الطفل'], instructions: 'يرجى إحضار المستندات والتقارير المذكورة عند الحضور.', maxDailyCapacity: 200, exceptionDate: '2027-02-22', exceptionCapacity: 200, exceptionOnly: true, exceptions: [{ serviceId: 'srv_gi_1794656149464', exceptionDate: '2027-02-22', exceptionCapacity: 200 }], isWalkInOnly: false, isActive: true, displayOrder: 3 },
   { id: 'nutrition_first_visit', clinicId: 'nutrition', name: 'كشف أول مرة', requiredDocuments: ['صورة بطاقة الأب والأم', 'شهادة ميلاد كمبيوتر', 'تقارير الطفل'], instructions: 'يرجى إحضار المستندات والتقارير المذكورة عند الحضور.', maxDailyCapacity: 50, isWalkInOnly: false, isActive: true, displayOrder: 1 },
   { id: 'nutrition_follow_up', clinicId: 'nutrition', name: 'متابعة', requiredDocuments: ['صورة بطاقة الأب والأم', 'شهادة ميلاد كمبيوتر', 'تقارير الطفل'], instructions: 'يرجى إحضار المستندات والتقارير المذكورة عند الحضور.', maxDailyCapacity: 50, isWalkInOnly: false, isActive: true, displayOrder: 2 },
   { id: 'neuro_first_visit', clinicId: 'neuro', name: 'كشف أول مرة', requiredDocuments: [], instructions: 'لا توجد أوراق محددة حاليًا. الحضور في الموعد المحدد.', maxDailyCapacity: 15, isWalkInOnly: false, isActive: true, displayOrder: 1 },
@@ -283,6 +286,8 @@ class AppointmentServiceStore {
           exceptionDate: s.exception_date || undefined,
           exceptionCapacity: s.exception_capacity !== null && s.exception_capacity !== undefined ? Number(s.exception_capacity) : undefined,
           exceptionOnly: Boolean(s.exception_only),
+          // Tolerated: the column does not exist yet (2026-12-03); undefined until added.
+          startDate: typeof s.start_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.start_date) ? s.start_date : undefined,
           exceptions: [
             ...exceptionRows.filter((row) => row.service_id === s.id).map((row) => ({
               id: row.id,
@@ -906,6 +911,120 @@ class AppointmentServiceStore {
     }
 
     return this.schedules.find((s) => s.clinicId === clinicId && s.scheduleDate === scheduleDate);
+  }
+
+  /**
+   * Real availability counts for one clinic + date (transfer modal).
+   * Counts come from the central `appointments` table — never from the
+   * in-memory slot mock (`getAvailableSlots` / /api/slots), whose fixed
+   * capacity of 3 per slot does not reflect any real clinic.
+   * Returns null when the clinic does not exist; `isClosed` when a schedule
+   * exception closes the clinic that day (capacity 0).
+   *
+   * `excludeAppointmentId` (same-clinic transfer): the appointment being
+   * transferred already occupies a slot that day — excluding it keeps the
+   * modal from showing 0 remaining (and disabling confirm) for a transfer
+   * that adds no net booking.
+   */
+  public async getClinicAvailability(
+    clinicId: string,
+    date: string,
+    excludeAppointmentId?: string
+  ): Promise<{
+    date: string;
+    clinicId: string;
+    clinicName: string;
+    isClosed: boolean;
+    closureReason?: string;
+    clinicCapacity: number;
+    clinicBooked: number;
+    clinicRemaining: number;
+    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[];
+  } | null> {
+    const clinic = (await this.getClinicByIdAsync(clinicId)) || this.getClinicById(clinicId);
+    if (!clinic) return null;
+
+    const scheduleException = await this.getClinicScheduleForDate(clinicId, date);
+    const isClosed = Boolean(scheduleException?.isClosed);
+    const clinicCapacity = isClosed ? 0 : (scheduleException?.maxCapacity ?? clinic.maxDailySlots);
+
+    const services = await this.getClinicServices(clinicId);
+    const serviceRows: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[] = [];
+
+    let clinicBooked = 0;
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = createAdminClient();
+        const { count } = await (supabase as any)
+          .from('appointments')
+          .select('id', { count: 'exact', head: true })
+          .eq('clinic_id', clinicId)
+          .eq('appointment_date', date)
+          .neq('status', 'CANCELLED')
+          .neq('id', excludeAppointmentId ?? '');
+        clinicBooked = count || 0;
+
+        for (const service of services) {
+          const exception = service.exceptions?.find((e) => e.exceptionDate === date)
+            ?? (service.exceptionDate === date ? { exceptionCapacity: service.exceptionCapacity } : undefined);
+          const capacity = exception?.exceptionCapacity ?? service.maxDailyCapacity ?? clinic.maxDailySlots;
+          const { count: serviceCount } = await (supabase as any)
+            .from('appointments')
+            .select('id', { count: 'exact', head: true })
+            .eq('clinic_id', clinicId)
+            .eq('service_id', service.id)
+            .eq('appointment_date', date)
+            .neq('status', 'CANCELLED')
+            .neq('id', excludeAppointmentId ?? '');
+          const booked = serviceCount || 0;
+          serviceRows.push({
+            id: service.id,
+            name: service.name,
+            capacity,
+            booked,
+            remaining: Math.max(0, capacity - booked),
+            isWalkInOnly: Boolean(service.isWalkInOnly),
+            exceptionOnly: Boolean(service.exceptionOnly),
+          });
+        }
+      } catch (err) {
+        console.warn('getClinicAvailability error:', err);
+        throw new Error('تعذر جلب المواعيد المتاحة من قاعدة البيانات.');
+      }
+    } else {
+      clinicBooked = this.appointments.filter(
+        (a) => a.id !== excludeAppointmentId && a.clinicId === clinicId && a.appointmentDate === date && a.status !== 'CANCELLED'
+      ).length;
+      for (const service of services) {
+        const exception = service.exceptions?.find((e) => e.exceptionDate === date)
+          ?? (service.exceptionDate === date ? { exceptionCapacity: service.exceptionCapacity } : undefined);
+        const capacity = exception?.exceptionCapacity ?? service.maxDailyCapacity ?? clinic.maxDailySlots;
+        const booked = this.appointments.filter(
+          (a) => a.id !== excludeAppointmentId && a.clinicId === clinicId && a.serviceId === service.id && a.appointmentDate === date && a.status !== 'CANCELLED'
+        ).length;
+        serviceRows.push({
+          id: service.id,
+          name: service.name,
+          capacity,
+          booked,
+          remaining: Math.max(0, capacity - booked),
+          isWalkInOnly: Boolean(service.isWalkInOnly),
+          exceptionOnly: Boolean(service.exceptionOnly),
+        });
+      }
+    }
+
+    return {
+      date,
+      clinicId: clinic.id,
+      clinicName: clinic.name,
+      isClosed,
+      closureReason: scheduleException?.closureReason,
+      clinicCapacity,
+      clinicBooked,
+      clinicRemaining: Math.max(0, clinicCapacity - clinicBooked),
+      services: serviceRows,
+    };
   }
 
   public async upsertClinicScheduleException(
@@ -2115,12 +2234,24 @@ class AppointmentServiceStore {
     targetServiceId: string,
     reason: string,
     staffUser: StaffUser,
-    userToken?: string
+    userToken?: string,
+    targetAppointmentDate?: string
   ): Promise<{ success: boolean; appointment?: Appointment; error?: string }> {
     // 1. Validate Staff Authorization
     const apt = await this.getAppointmentByIdAsync(id, userToken);
     if (!apt) {
       return { success: false, error: 'الحجز غير موجود' };
+    }
+
+    // Target date: explicit choice from the transfer modal, otherwise the
+    // original appointment date (backward compatible with old callers).
+    const targetDate = targetAppointmentDate?.trim() || apt.appointmentDate;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate) || Number.isNaN(new Date(`${targetDate}T12:00:00Z`).getTime())) {
+      return { success: false, error: 'تاريخ الموعد الجديد غير صالح' };
+    }
+    const todayCairo = getTodayCairoDateString();
+    if (targetDate < todayCairo) {
+      return { success: false, error: 'لا يمكن تحويل الموعد إلى تاريخ ماضي' };
     }
 
     if (staffUser.role === 'DOCTOR' && staffUser.clinicId) {
@@ -2149,10 +2280,6 @@ class AppointmentServiceStore {
       return { success: false, error: 'العيادة المحول إليها غير مفعلة حالياً' };
     }
 
-    if (apt.clinicId === targetClinicId) {
-      return { success: false, error: 'المريض مسجل بالفعل في هذه العيادة' };
-    }
-
     // The transfer must land on a real, active service of the target clinic.
     if (!targetServiceId || !targetServiceId.trim()) {
       return { success: false, error: 'يجب اختيار خدمة تابعة للعيادة المحول إليها قبل إتمام التحويل.' };
@@ -2168,18 +2295,66 @@ class AppointmentServiceStore {
       return { success: false, error: 'الخدمة المختارة غير تابعة للعيادة المحول إليها أو غير مفعلة' };
     }
 
+    // Same-clinic transfer (2026-12-03): allowed when the service and/or the
+    // day actually changes — but a true no-op (same clinic + same service +
+    // same date) is rejected instead of churning the record (new queue
+    // number, history row) without changing anything.
+    if (
+      apt.clinicId === targetClinicId &&
+      apt.serviceId === targetService.id &&
+      targetDate === apt.appointmentDate
+    ) {
+      return { success: false, error: 'لا يوجد تغيير — اختر خدمة أو يومًا مختلفًا' };
+    }
+
+    // Is the target date one of this service's explicit exception dates?
+    // (exceptionOnly services — e.g. GI follow-up, 2027-02-22 only — are
+    // bookable/transferable on that day alone, even if it is not a working day.)
+    const isServiceExceptionDate = Boolean(
+      targetService.exceptions?.some((exception) => exception.exceptionDate === targetDate)
+      || targetService.exceptionDate === targetDate
+    );
+    if (targetService.exceptionOnly && !isServiceExceptionDate) {
+      return { success: false, error: `الخدمة "${targetService.name}" متاحة فقط في يوم الاستثناء المحدد.` };
+    }
+
+    // Per-service first date, when one is configured (no start_date column
+    // exists yet — see ClinicService.startDate; enforced only if present).
+    if (targetService.startDate && targetDate < targetService.startDate) {
+      return {
+        success: false,
+        error: `أول موعد متاح لخدمة "${targetService.name}" هو ${formatClinicBookingStartDate(targetService.startDate)}.`,
+      };
+    }
+
+    // Advance-booking horizon (one year), same as new bookings; a configured
+    // service exception date is an explicit override and may lie beyond it.
+    if (targetDate > getLatestClinicBookingDate(todayCairo, 365) && !isServiceExceptionDate) {
+      return { success: false, error: 'الحجز المسبق متاح لمدة عام للخدمات القابلة للحجز.' };
+    }
+
     if (
       !targetService.isWalkInOnly &&
-      isBeforeClinicBookingStartDate(apt.appointmentDate, targetClinic.bookingStartDate)
+      isBeforeClinicBookingStartDate(targetDate, targetClinic.bookingStartDate)
     ) {
       return {
         success: false,
         error: `لا يمكن تحويل الموعد إلى عيادة ${targetClinic.name} قبل تاريخ بدء الحجز ${formatClinicBookingStartDate(targetClinic.bookingStartDate)}.`,
       };
     }
+    // Platform launch date applies to the target date too (walk-in-only
+    // services are exempt, mirroring the clinic start-date gate above).
+    if (!targetService.isWalkInOnly && targetDate < BOOKING_START_DATE) {
+      return { success: false, error: 'لا يمكن حجز موعد في تاريخ سابق' };
+    }
 
-    // Per-service daily capacity in the target clinic (excluding this booking).
-    if (targetService.maxDailyCapacity) {
+    // Per-service daily capacity in the target clinic on the TARGET date
+    // (excluding this booking). On a service exception date the exception
+    // capacity applies instead of the regular daily capacity.
+    const targetServiceException = targetService.exceptions?.find((e) => e.exceptionDate === targetDate)
+      ?? (targetService.exceptionDate === targetDate ? { exceptionCapacity: targetService.exceptionCapacity } : undefined);
+    const effectiveServiceCapacity = targetServiceException?.exceptionCapacity ?? targetService.maxDailyCapacity;
+    if (effectiveServiceCapacity) {
       let targetServiceCount = 0;
       if (isSupabaseConfigured()) {
         try {
@@ -2189,7 +2364,7 @@ class AppointmentServiceStore {
             .select('id', { count: 'exact', head: true })
             .eq('clinic_id', targetClinicId)
             .eq('service_id', targetService.id)
-            .eq('appointment_date', apt.appointmentDate)
+            .eq('appointment_date', targetDate)
             .neq('status', 'CANCELLED')
             .neq('id', apt.id);
           targetServiceCount = count || 0;
@@ -2202,28 +2377,28 @@ class AppointmentServiceStore {
             a.id !== apt.id &&
             a.clinicId === targetClinicId &&
             a.serviceId === targetService.id &&
-            a.appointmentDate === apt.appointmentDate &&
+            a.appointmentDate === targetDate &&
             a.status !== 'CANCELLED'
         ).length;
       }
-      if (targetServiceCount >= targetService.maxDailyCapacity) {
+      if (targetServiceCount >= effectiveServiceCapacity) {
         return {
           success: false,
-          error: `عفواً، اكتملت السعة اليومية لخدمة "${targetService.name}" في العيادة المحول إليها (${targetService.maxDailyCapacity} مريض). يرجى اختيار خدمة أخرى.`,
+          error: `عفواً، اكتملت السعة اليومية لخدمة "${targetService.name}" في العيادة المحول إليها (${effectiveServiceCapacity} مريض). يرجى اختيار خدمة أخرى.`,
         };
       }
     }
 
-    // 2. Validate Target Clinic Calendar & Schedule Precedence
-    const scheduleException = await this.getClinicScheduleForDate(targetClinic.id, apt.appointmentDate);
+    // 2. Validate Target Clinic Calendar & Schedule Precedence (target date)
+    const scheduleException = await this.getClinicScheduleForDate(targetClinic.id, targetDate);
     if (scheduleException?.isClosed) {
       return {
         success: false,
         error: `العيادة المحول إليها مغلقة في هذا التاريخ (${scheduleException.closureReason || 'عطلة رسمية'})`,
       };
     }
-    if (!scheduleException) {
-      const dayOfWeek = new Date(apt.appointmentDate + 'T12:00:00Z').getDay();
+    if (!scheduleException && !isServiceExceptionDate) {
+      const dayOfWeek = new Date(targetDate + 'T12:00:00Z').getDay();
       if (!targetClinic.daysOfWeek.includes(dayOfWeek)) {
         return { success: false, error: 'العيادة المحول إليها لا تعمل في هذا اليوم (عطلة أسبوعية)' };
       }
@@ -2253,6 +2428,7 @@ class AppointmentServiceStore {
           p_target_service_id: targetService.id,
           p_staff_user_id: staffUserId,
           p_reason: reason || null,
+          p_target_appointment_date: targetDate,
         });
 
         if (rpcError) {
@@ -2266,14 +2442,16 @@ class AppointmentServiceStore {
 
         const newQueue = data?.appointment?.queue_number || (targetDayCount + 1);
         const oldClinicName = apt.clinicName;
+        const oldDate = apt.appointmentDate;
         const now = new Date().toISOString();
         const newServiceName = data?.appointment?.service_name || targetService.name;
-        const transferNote = `تم التحويل من [${oldClinicName}] إلى [${targetClinic.name}] — خدمة [${newServiceName}] برقم دور جديد (#${newQueue}). السبب: ${reason || 'تحويل طبي داخلي'}`;
+        const transferNote = `تم التحويل من [${oldClinicName}] إلى [${targetClinic.name}] — خدمة [${newServiceName}] برقم دور جديد (#${newQueue}). التاريخ: ${oldDate} ← ${targetDate}. السبب: ${reason || 'تحويل طبي داخلي'}`;
 
         apt.clinicId = targetClinic.id;
         apt.clinicName = targetClinic.name;
         apt.serviceId = data?.appointment?.service_id || targetService.id;
         apt.serviceName = newServiceName;
+        apt.appointmentDate = data?.appointment?.appointment_date || targetDate;
         apt.requiredDocuments = targetService.requiredDocuments;
         apt.serviceInstructions = targetService.instructions;
         apt.queueNumber = newQueue;
@@ -2304,8 +2482,12 @@ class AppointmentServiceStore {
       return { success: false, error: 'خدمة تحويل العيادات غير متصلة بقاعدة البيانات في بيئة الإنتاج.' };
     }
 
+    // Clinic load on the target date, excluding this appointment itself:
+    // a same-clinic same-day transfer adds no net booking, so counting it
+    // would wrongly reject the transfer in a full clinic. (Cross-clinic
+    // transfers are unaffected — the appointment lives in another clinic.)
     targetDayCount = this.appointments.filter(
-      (a) => a.clinicId === targetClinicId && a.appointmentDate === apt.appointmentDate && a.status !== 'CANCELLED'
+      (a) => a.id !== apt.id && a.clinicId === targetClinicId && a.appointmentDate === targetDate && a.status !== 'CANCELLED'
     ).length;
 
     if (targetDayCount >= effectiveCapacity) {
@@ -2317,10 +2499,12 @@ class AppointmentServiceStore {
 
     // Cross-clinic duplicate guard: the child must not already hold another
     // active booking (same phone + DOB, or legacy name, + day) in any clinic.
+    // Checked against the TARGET date — otherwise a transfer could create a
+    // second active booking for the same child on the new day.
     const duplicateElsewhere = this.appointments.find(
       (a) =>
         a.id !== apt.id &&
-        this.isSameChildDuplicate(a, apt.phoneNumber, apt.appointmentDate, apt.patientName, apt.dateOfBirth)
+        this.isSameChildDuplicate(a, apt.phoneNumber, targetDate, apt.patientName, apt.dateOfBirth)
     );
     if (duplicateElsewhere) {
       return {
@@ -2330,14 +2514,16 @@ class AppointmentServiceStore {
     }
 
     const oldClinicName = apt.clinicName;
+    const oldDate = apt.appointmentDate;
     const newQueue = targetDayCount + 1;
     const now = new Date().toISOString();
-    const transferNote = `تم التحويل من [${oldClinicName}] إلى [${targetClinic.name}] — خدمة [${targetService.name}] برقم دور جديد (#${newQueue}). السبب: ${reason || 'تحويل طبي داخلي'}`;
+    const transferNote = `تم التحويل من [${oldClinicName}] إلى [${targetClinic.name}] — خدمة [${targetService.name}] برقم دور جديد (#${newQueue}). التاريخ: ${oldDate} ← ${targetDate}. السبب: ${reason || 'تحويل طبي داخلي'}`;
 
     apt.clinicId = targetClinic.id;
     apt.clinicName = targetClinic.name;
     apt.serviceId = targetService.id;
     apt.serviceName = targetService.name;
+    apt.appointmentDate = targetDate;
     apt.requiredDocuments = targetService.requiredDocuments;
     apt.serviceInstructions = targetService.instructions;
     apt.queueNumber = newQueue;
@@ -2643,17 +2829,20 @@ class AppointmentServiceStore {
     staffUser?: StaffUser,
     userToken?: string
   ): Promise<CancellationRequest[]> {
+    // Role matrix (2026-12-03): ADMIN sees all; general RECEPTIONIST
+    // (no clinic / 'general' / 'all') sees all clinics; a receptionist
+    // with a real clinicId is confined to it; DOCTOR sees only their own
+    // clinic, and a doctor with no clinic sees nothing.
     if (staffUser?.role === 'DOCTOR') {
-      return [];
-    }
-    if (staffUser?.role === 'RECEPTIONIST') {
       if (!staffUser.clinicId || staffUser.clinicId.trim() === '') {
         return [];
       }
     }
 
     let effectiveClinicId = filters?.clinicId;
-    if (
+    if (staffUser?.role === 'DOCTOR') {
+      effectiveClinicId = staffUser.clinicId;
+    } else if (
       staffUser?.role === 'RECEPTIONIST' &&
       staffUser.clinicId &&
       staffUser.clinicId !== 'general' &&
@@ -2761,13 +2950,16 @@ class AppointmentServiceStore {
       return { success: false, error: 'غير مصرح: حساب الموظف غير نشط أو غير مسجل.' };
     }
 
-    if (staffUser.role !== 'ADMIN' && staffUser.role !== 'RECEPTIONIST') {
-      return { success: false, error: 'غير مصرح لهذا الدور بمراجعة طلبات الإلغاء. المراجعة مخصصة لموظفي الاستقبال وإدارة النظام فقط.' };
+    if (staffUser.role !== 'ADMIN' && staffUser.role !== 'RECEPTIONIST' && staffUser.role !== 'DOCTOR') {
+      return { success: false, error: 'غير مصرح لهذا الدور بمراجعة طلبات الإلغاء. المراجعة مخصصة لموظفي الاستقبال وأطباء العيادات وإدارة النظام فقط.' };
     }
 
-    if (staffUser.role === 'RECEPTIONIST') {
+    // DOCTOR: own clinic only; a doctor with no clinic cannot review.
+    // RECEPTIONIST with no clinic / 'general' / 'all' is the general
+    // receptionist and reviews requests for all clinics.
+    if (staffUser.role === 'DOCTOR') {
       if (!staffUser.clinicId || staffUser.clinicId.trim() === '') {
-        return { success: false, error: 'غير مصرح: موظف الاستقبال غير معين على عيادة محددة ولا يمكنه مراجعة طلبات الإلغاء.' };
+        return { success: false, error: 'غير مصرح: الطبيب غير المعين على عيادة محددة لا يمكنه مراجعة طلبات الإلغاء.' };
       }
     }
 
@@ -2848,17 +3040,25 @@ class AppointmentServiceStore {
       return { success: false, error: 'الحجز المرتبط بهذا الطلب غير موجود' };
     }
 
-    // Clinic confinement check for receptionist
+    // Clinic confinement check for receptionist / doctor (in-memory path;
+    // the Supabase path is enforced by review_cancellation_request_atomic)
     if (staffUser.role === 'RECEPTIONIST') {
-      if (!staffUser.clinicId || staffUser.clinicId.trim() === '') {
-        return { success: false, error: 'غير مصرح: موظف الاستقبال غير معين على عيادة محددة ولا يمكنه مراجعة طلبات الإلغاء.' };
-      }
       if (
+        staffUser.clinicId &&
         staffUser.clinicId !== 'general' &&
         staffUser.clinicId !== 'all' &&
         apt.clinicId !== staffUser.clinicId
       ) {
         return { success: false, error: 'غير مصرح لموظف الاستقبال بمراجعة طلبات إلغاء خاصة بعيادة أخرى.' };
+      }
+    }
+
+    if (staffUser.role === 'DOCTOR') {
+      if (!staffUser.clinicId || staffUser.clinicId.trim() === '') {
+        return { success: false, error: 'غير مصرح: الطبيب غير المعين على عيادة محددة لا يمكنه مراجعة طلبات الإلغاء.' };
+      }
+      if (apt.clinicId !== staffUser.clinicId) {
+        return { success: false, error: 'غير مصرح للطبيب بمراجعة طلبات إلغاء خاصة بعيادة أخرى غير العيادة المخصصة له.' };
       }
     }
 

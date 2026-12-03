@@ -20,7 +20,7 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => ({}));
-    const { targetClinicId, targetServiceId, reason } = body;
+    const { targetClinicId, targetServiceId, reason, targetAppointmentDate } = body;
 
     if (!targetClinicId) {
       return NextResponse.json({ error: 'العيادة المحول إليها مطلوبة' }, { status: 400 });
@@ -30,14 +30,26 @@ export async function POST(
       return NextResponse.json({ error: 'يجب اختيار خدمة تابعة للعيادة المحول إليها قبل إتمام التحويل' }, { status: 400 });
     }
 
-    const result = await appointmentStore.transferClinic(id, targetClinicId, targetServiceId, reason, staffUser, token);
+    // Optional target date (YYYY-MM-DD). Absent/empty = original appointment
+    // date (backward compatible). A malformed value is rejected here, before
+    // it reaches the store — the store re-validates as well.
+    let normalizedTargetDate: string | undefined;
+    if (targetAppointmentDate !== undefined && targetAppointmentDate !== null && String(targetAppointmentDate).trim() !== '') {
+      const value = String(targetAppointmentDate).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(new Date(`${value}T12:00:00Z`).getTime())) {
+        return NextResponse.json({ error: 'تاريخ الموعد الجديد غير صالح' }, { status: 400 });
+      }
+      normalizedTargetDate = value;
+    }
+
+    const result = await appointmentStore.transferClinic(id, targetClinicId, targetServiceId, reason, staffUser, token, normalizedTargetDate);
     if (!result.success || !result.appointment) {
       return NextResponse.json({ error: result.error || 'تعذر تحويل المريض' }, { status: 400 });
     }
 
     return NextResponse.json({
       success: true,
-      message: `تم تحويل المريض إلى ${result.appointment.clinicName} — خدمة ${result.appointment.serviceName || ''} برقم دور جديد #${result.appointment.queueNumber}`,
+      message: `تم تحويل المريض إلى ${result.appointment.clinicName} — خدمة ${result.appointment.serviceName || ''} برقم دور جديد #${result.appointment.queueNumber} بتاريخ ${result.appointment.appointmentDate}`,
       appointment: result.appointment,
     });
   } catch (error) {
