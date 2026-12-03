@@ -53,7 +53,7 @@ import LiveQueueManager from '@/components/LiveQueueManager';
 import ReceiptCard from '@/components/ReceiptCard';
 import { Appointment, Clinic, ClinicService, ClinicScheduleException, AppointmentStatus, AuditLogItem, CancellationRequest } from '@/types';
 import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone, BOOKING_START_DATE } from '@/lib/rules';
-import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName } from '@/lib/printRoster';
+import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName, downloadRosterPdf, rosterPdfFileName } from '@/lib/printRoster';
 import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
@@ -1570,6 +1570,7 @@ export default function StaffDashboardPage() {
   // save as PDF), or «تحميل كصورة» (download the roster as a PNG image).
   const [rosterMenuOpen, setRosterMenuOpen] = useState(false);
   const [rosterImageBusy, setRosterImageBusy] = useState(false);
+  const [rosterPdfBusy, setRosterPdfBusy] = useState(false);
 
   /**
    * Builds the roster print document for the CURRENT search/filter
@@ -1607,9 +1608,9 @@ export default function StaffDashboardPage() {
         statusLabel: getRosterStatusFilterLabel(selectedStatus),
         searchQuery,
         printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
-        logoUrl: `${window.location.origin}/logo-main.png`,
+        logoUrl: `${window.location.origin}/bsch-logo.jpg`,
       },
-      { autoPrint },
+      { autoPrint, pdfFileName: rosterPdfFileName(selectedClinic, formatLocalDate()) },
     );
   };
 
@@ -1659,19 +1660,38 @@ export default function StaffDashboardPage() {
 
   /**
    * «طباعة PDF» — print the roster / save as PDF. Standalone (installed
-   * iOS PWA): window.print() on this page does nothing, so the roster opens
-   * in a fresh window (iOS opens it in Safari) and the document prints
-   * itself there; the print dialog lets the user pick a printer or "Save as
-   * PDF". If the window cannot be opened, show an alert — do NOT fall back
-   * to bare window.print() in standalone (it is a no-op there; that silent
-   * fallback is part of why the button "looked dead"). Browser tabs keep
-   * the existing in-page `window.print()` path and its print CSS.
+   * iOS PWA): window.print() is a NO-OP in the webview — confirmed live
+   * 2026-12-03 23:53 EET (the opened window lives in the webview: neither
+   * the auto-print dialog nor the toolbar «طباعة» does anything) — so the
+   * roster is NOT opened in a window here. Instead a REAL PDF is generated
+   * from the on-screen sheet (same raster capture as the image download,
+   * which works) and delivered via the iOS share sheet (the user picks
+   * Print or Save to Files) or a blob-URL download elsewhere. Browser tabs
+   * keep the existing in-page `window.print()` path and its print CSS
+   * (it works in Safari/Chrome — confirmed by Ahmed).
    */
-  const handleRosterPrintPdf = () => {
+  const handleRosterPrintPdf = async () => {
     setRosterMenuOpen(false);
     if (isStandalone) {
-      if (!openRosterWindow(true)) {
-        alert('تعذّر فتح نافذة الطباعة. تأكّد من السماح بالنوافذ المنبثقة لهذا الموقع ثم حاول مرة أخرى.');
+      const sheet = document.getElementById('printable-roster-sheet');
+      if (!sheet) {
+        alert('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
+        return;
+      }
+      setRosterPdfBusy(true);
+      try {
+        const outcome = await downloadRosterPdf(
+          sheet,
+          rosterPdfFileName(selectedClinic, formatLocalDate()),
+        );
+        if (outcome === 'cancelled') {
+          // The user closed the iOS share sheet on purpose — nothing to report.
+          return;
+        }
+      } catch {
+        alert('تعذر تجهيز ملف PDF للكشف. جرّب خيار «تحميل كصورة» بدلاً من ذلك.');
+      } finally {
+        setRosterPdfBusy(false);
       }
       return;
     }
@@ -2148,7 +2168,7 @@ export default function StaffDashboardPage() {
                       title="خيارات الكشف: فتح أو طباعة PDF أو تحميل كصورة"
                     >
                       <Printer className="w-3.5 h-3.5 text-[#087F78]" />
-                      <span>{isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'}</span>
+                      <span>طباعة الكشف</span>
                       <ChevronDown className="w-3.5 h-3.5 text-[#8493A6]" />
                     </button>
                     {rosterMenuOpen && (
@@ -2176,11 +2196,14 @@ export default function StaffDashboardPage() {
                           <button
                             role="menuitem"
                             onClick={handleRosterPrintPdf}
-                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right"
+                            disabled={rosterPdfBusy}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
                           >
                             <FileText className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
                             <span>
-                              <span className="block text-xs font-bold text-[#163C3A]">طباعة PDF</span>
+                              <span className="block text-xs font-bold text-[#163C3A]">
+                                {rosterPdfBusy ? 'جارٍ تجهيز ملف PDF…' : 'طباعة PDF'}
+                              </span>
                               <span className="block text-3xs text-slate-500">طباعة الكشف أو حفظه PDF</span>
                             </span>
                           </button>
@@ -2329,17 +2352,12 @@ export default function StaffDashboardPage() {
                       return (
                         <div key={apt.id} className="p-3.5 space-y-3 bg-white hover:bg-slate-50/50 transition-colors">
                           
-                          {/* Card Top: Reference, Queue, Status Badge */}
+                          {/* Card Top: Reference, Status Badge */}
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-mono font-black text-sm text-[#124E4A] tracking-wide">
                                 {apt.referenceNumber}
                               </span>
-                              {apt.queueNumber && (
-                                <span className="px-2 py-0.5 rounded-md bg-[#E6F4F2] text-[#087F78] text-3xs font-extrabold">
-                                  دور #{apt.queueNumber}
-                                </span>
-                              )}
                             </div>
                             <span
                               className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-3xs font-bold border shrink-0"
@@ -2629,7 +2647,7 @@ export default function StaffDashboardPage() {
                     <table className="w-full text-right text-xs">
                       <thead className="bg-[#F6F9FB] border-b border-[#E2E8EE] text-[#8493A6] font-semibold">
                         <tr>
-                          <th className="py-3 px-4">الدور / الكود</th>
+                          <th className="py-3 px-4">الكود</th>
                           <th className="py-3 px-4">اسم المريض</th>
                           <th className="py-3 px-4">رقم الهاتف</th>
                           <th className="py-3 px-4">العيادة</th>
@@ -2644,14 +2662,9 @@ export default function StaffDashboardPage() {
                           return (
                             <tr key={apt.id} className="hover:bg-slate-50/70 transition-colors">
                               
-                              {/* Queue & Code */}
+                              {/* Code */}
                               <td className="py-3 px-4 font-mono">
                                 <span className="font-bold text-[#124E4A] block">{apt.referenceNumber}</span>
-                                {apt.queueNumber && (
-                                  <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md bg-[#E6F4F2] text-[#087F78] text-2xs font-bold">
-                                    دور #{apt.queueNumber}
-                                  </span>
-                                )}
                               </td>
 
                               {/* Patient Name */}
@@ -2948,11 +2961,12 @@ export default function StaffDashboardPage() {
                 <div className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <Image
-                      src="/logo-main.png"
+                      src="/bsch-logo.jpg"
                       alt="شعار مستشفى الأطفال التخصصي بالبحيرة"
                       width={56}
                       height={56}
                       className="w-14 h-14 object-contain"
+                      priority
                     />
                     <div>
                       <h1 className="text-base font-black text-slate-950">مستشفى الأطفال التخصصي بالبحيرة</h1>
@@ -2985,7 +2999,6 @@ export default function StaffDashboardPage() {
                   <table className="w-full text-right text-xs border-collapse border border-slate-400">
                     <thead>
                       <tr className="bg-slate-100 text-slate-900 border-b-2 border-slate-400">
-                        <th className="border border-slate-400 py-2 px-2 text-center w-14 font-black">م / الدور</th>
                         <th className="border border-slate-400 py-2 px-3 font-black">اسم الطفل / المريض</th>
                         <th className="border border-slate-400 py-2 px-2 text-center w-16 font-black">السن</th>
                         <th className="border border-slate-400 py-2 px-2 text-center w-28 font-black font-mono">رقم الهاتف</th>
@@ -2995,11 +3008,8 @@ export default function StaffDashboardPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {displayedAppointments.map((apt, idx) => (
+                      {displayedAppointments.map((apt) => (
                         <tr key={apt.id} className="border-b border-slate-300 hover:bg-slate-50">
-                          <td className="border border-slate-300 py-2 px-2 text-center font-bold font-mono">
-                            #{apt.queueNumber || idx + 1}
-                          </td>
                           <td className="border border-slate-300 py-2 px-3 font-bold text-slate-950">
                             {apt.patientName}
                           </td>
