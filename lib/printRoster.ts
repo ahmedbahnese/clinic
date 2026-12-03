@@ -22,9 +22,17 @@
  * header also records the active status filter and search query, which the
  * old in-page roster header omitted.
  *
- * The HTML is fully self-contained (inline CSS, no Tailwind, no scripts) so
- * it renders identically in the fresh print window. All user-derived strings
- * are HTML-escaped — the DOM version is safe via React, this string is not.
+ * The HTML is fully self-contained (inline CSS, no Tailwind, no scripts)
+ * except for one small inline script that wires the on-screen toolbar (see
+ * below) — so it renders identically in the fresh print window. All
+ * user-derived strings are HTML-escaped — the DOM version is safe via
+ * React, this string is not. The inline script contains no user data.
+ *
+ * TOOLBAR (Ahmed 2026-12-03 22:33 EET): the opened window used to have no
+ * close/print buttons at all, so the user was stuck with a bare page. The
+ * document now starts with a toolbar — «طباعة» (window.print()) and
+ * «إغلاق» (window.close()) — visible on screen and hidden in print
+ * (@media print: display none), so the printed page stays clean.
  */
 import { getStatusDisplay } from './rules.ts';
 import type { Appointment } from '../types/index.ts';
@@ -97,6 +105,28 @@ const PRINT_CSS = `
   .sig-footer .sig-line { display: block; border-bottom: 1px dotted #94a3b8; width: 128px; margin: 24px auto 0; }
   .sig-footer .stamp { width: 64px; height: 64px; border: 2px dashed #cbd5e1; border-radius: 50%; margin: 8px auto 0; }
   .address { margin-top: 24px; text-align: center; font-size: 10px; color: #64748b; }
+  /* On-screen toolbar (close / print) — never printed. */
+  .roster-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 4px; margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; background: #ffffff; z-index: 10; }
+  .roster-toolbar-title { font-size: 13px; font-weight: 700; color: #334155; }
+  .roster-toolbar-actions { display: flex; gap: 8px; }
+  .roster-toolbar button { font-family: inherit; font-size: 13px; font-weight: 700; padding: 8px 18px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; cursor: pointer; }
+  .roster-toolbar button.primary { background: #087f78; border-color: #087f78; color: #ffffff; }
+  @media print { .roster-toolbar { display: none !important; } }
+`;
+
+/**
+ * Small inline script for the on-screen toolbar. Constant string — no user
+ * data is ever interpolated into it. `window.close()` only closes windows
+ * opened by script (which is exactly how this document is opened); if the
+ * browser refuses, the user closes the tab manually.
+ */
+const ROSTER_TOOLBAR_SCRIPT = `
+(function () {
+  var printBtn = document.querySelector('[data-roster-action="print"]');
+  var closeBtn = document.querySelector('[data-roster-action="close"]');
+  if (printBtn) printBtn.addEventListener('click', function () { window.print(); });
+  if (closeBtn) closeBtn.addEventListener('click', function () { window.close(); });
+})();
 `;
 
 /**
@@ -157,6 +187,13 @@ ${rows}
 <style>${PRINT_CSS}</style>
 </head>
 <body>
+<div class="roster-toolbar">
+  <span class="roster-toolbar-title">كشف العيادة اليومي — ${escapeHtml(meta.clinicLabel)}</span>
+  <span class="roster-toolbar-actions">
+    <button type="button" class="primary" data-roster-action="print">طباعة</button>
+    <button type="button" data-roster-action="close">إغلاق</button>
+  </span>
+</div>
 <div class="roster-header">
   <div class="brand">
     <img src="${escapeHtml(meta.logoUrl)}" alt="شعار مستشفى الأطفال التخصصي بالبحيرة">
@@ -182,6 +219,72 @@ ${tableOrEmpty}
   <div><span style="display:block;font-weight:700;color:#1e293b;">خاتم العيادات الخارجية</span><div class="stamp"></div></div>
 </div>
 <div class="address">أبو حمص – دمسنا – محافظة البحيرة • مستشفى الأطفال التخصصي</div>
+<script>${ROSTER_TOOLBAR_SCRIPT}</script>
 </body>
 </html>`;
+}
+
+/** File name for the roster image download, e.g. `BSCH-Roster-ALL-2026-12-14.png`. */
+export function rosterImageFileName(clinicId: string, localDate: string): string {
+  const safeClinic = (clinicId || 'ALL').replace(/[^A-Za-z0-9_-]/g, '') || 'ALL';
+  const safeDate = (localDate || '').replace(/[^0-9-]/g, '') || 'roster';
+  return `BSCH-Roster-${safeClinic}-${safeDate}.png`;
+}
+
+/**
+ * Downloads the on-screen roster sheet (`.printable-roster-sheet`,
+ * `#printable-roster-sheet`) as a PNG image, using the same html-to-image
+ * capture the receipt path already uses (`lib/receiptPdf.ts` /
+ * `components/ReceiptCard.tsx`) — no new capture library.
+ *
+ * The sheet is `hidden` on screen (print-only), so html-to-image could not
+ * measure it. It is laid out off-screen at A4 width (794 px) just for the
+ * capture and its inline styles are restored in `finally` — the user never
+ * sees it. The capture renders exactly the rows the screen shows, with the
+ * same header (clinic / date / classification / status / search / total).
+ * html-to-image is imported dynamically so this module stays importable in
+ * node tests, which never call this function.
+ */
+export async function downloadRosterImage(
+  sheetElement: HTMLElement,
+  fileName: string,
+): Promise<void> {
+  if (!sheetElement.isConnected) {
+    throw new Error('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
+  }
+  const { toPng } = await import('html-to-image');
+  const prevDisplay = sheetElement.style.display;
+  const prevPosition = sheetElement.style.position;
+  const prevLeft = sheetElement.style.left;
+  const prevTop = sheetElement.style.top;
+  const prevWidth = sheetElement.style.width;
+  const prevZIndex = sheetElement.style.zIndex;
+  sheetElement.style.display = 'block';
+  sheetElement.style.position = 'fixed';
+  sheetElement.style.left = '-10000px';
+  sheetElement.style.top = '0';
+  sheetElement.style.width = '794px';
+  sheetElement.style.zIndex = '-1';
+  try {
+    const dataUrl = await toPng(sheetElement, {
+      cacheBust: true,
+      backgroundColor: '#ffffff',
+      pixelRatio: 2,
+    });
+    if (!dataUrl) {
+      throw new Error('تعذر تجهيز صورة الكشف.');
+    }
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = dataUrl;
+    link.rel = 'noopener';
+    link.click();
+  } finally {
+    sheetElement.style.display = prevDisplay;
+    sheetElement.style.position = prevPosition;
+    sheetElement.style.left = prevLeft;
+    sheetElement.style.top = prevTop;
+    sheetElement.style.width = prevWidth;
+    sheetElement.style.zIndex = prevZIndex;
+  }
 }

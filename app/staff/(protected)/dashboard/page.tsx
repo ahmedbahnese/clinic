@@ -42,6 +42,10 @@ import {
   SkipForward,
   Receipt,
   Sparkles,
+  Eye,
+  FileText,
+  Download,
+  ChevronDown,
 } from 'lucide-react';
 import CmsDashboard from '@/components/cms/CmsDashboard';
 import StaffManager from './components/StaffManager';
@@ -49,7 +53,7 @@ import LiveQueueManager from '@/components/LiveQueueManager';
 import ReceiptCard from '@/components/ReceiptCard';
 import { Appointment, Clinic, ClinicService, ClinicScheduleException, AppointmentStatus, AuditLogItem, CancellationRequest } from '@/types';
 import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone, BOOKING_START_DATE } from '@/lib/rules';
-import { buildRosterPrintHtml, getRosterStatusFilterLabel } from '@/lib/printRoster';
+import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName } from '@/lib/printRoster';
 import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
@@ -1561,14 +1565,21 @@ export default function StaffDashboardPage() {
     setIsStandalone(standalone);
   }, []);
 
+  // Roster print actions menu (Ahmed 2026-12-03 22:33 EET): the user chooses
+  // up front — «فتح» (open in a new window to view), «طباعة PDF» (print /
+  // save as PDF), or «تحميل كصورة» (download the roster as a PNG image).
+  const [rosterMenuOpen, setRosterMenuOpen] = useState(false);
+  const [rosterImageBusy, setRosterImageBusy] = useState(false);
+
   /**
-   * Print the roster for the CURRENT search/filter selection.
-   * The document is built from `displayedAppointments` — the exact list the
-   * screen shows (server-filtered by clinic/status/date/search, then
-   * client-filtered by the queue sub-tab) — so the printed rows always match
-   * what the user sees, and the header records the full active selection.
+   * Builds the roster print document for the CURRENT search/filter
+   * selection. The document is built from `displayedAppointments` — the
+   * exact list the screen shows (server-filtered by clinic/status/date/
+   * search, then client-filtered by the queue sub-tab) — so the printed
+   * rows always match what the user sees, and the header records the full
+   * active selection.
    */
-  const handlePrintRoster = () => {
+  const buildRosterPrintDocument = () => {
     const clinicLabel =
       selectedClinic === 'ALL'
         ? 'جميع العيادات الخارجية'
@@ -1587,7 +1598,7 @@ export default function StaffDashboardPage() {
         : queueSubTab === 'PENDING'
           ? 'الحجوزات قيد المراجعة'
           : 'جميع الحالات المسجلة';
-    const html = buildRosterPrintHtml(displayedAppointments, {
+    return buildRosterPrintHtml(displayedAppointments, {
       clinicLabel,
       dateLabel,
       classificationLabel,
@@ -1596,36 +1607,89 @@ export default function StaffDashboardPage() {
       printTimeLabel: new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' }),
       logoUrl: `${window.location.origin}/logo-main.png`,
     });
+  };
 
-    if (isStandalone) {
-      // iOS/iPadOS standalone PWA: window.print() on this page does nothing.
-      // Open the roster in a fresh window (iOS opens it in Safari) and print
-      // it there; the print sheet lets the user print or save as PDF.
-      const printWindow = window.open('', '_blank');
-      if (!printWindow) {
-        // Popup blocked: fall back to the in-page print path below.
-        window.print();
-        return;
+  /**
+   * Opens the roster document in a fresh window. The window carries its own
+   * toolbar («طباعة» / «إغلاق», hidden in print). When `autoPrint` is true
+   * the print dialog is triggered once the document loads («طباعة PDF» in
+   * standalone mode); otherwise the window just stays open to view («فتح»).
+   * Returns false when the popup was blocked — the caller falls back to the
+   * in-page print path so the action never silently does nothing.
+   */
+  const openRosterWindow = (autoPrint: boolean): boolean => {
+    const html = buildRosterPrintDocument();
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      return false;
+    }
+    printWindow.document.write(html);
+    printWindow.document.close();
+    if (!autoPrint) {
+      return true;
+    }
+    let printed = false;
+    const doPrint = () => {
+      if (printed) return;
+      printed = true;
+      try {
+        printWindow.focus();
+        printWindow.print();
+      } catch {
+        // Keep the print tab open so the user can print it manually.
       }
-      printWindow.document.write(html);
-      printWindow.document.close();
-      let printed = false;
-      const doPrint = () => {
-        if (printed) return;
-        printed = true;
-        try {
-          printWindow.focus();
-          printWindow.print();
-        } catch {
-          // Keep the print tab open so the user can print it manually.
-        }
-      };
-      printWindow.onload = doPrint;
-      window.setTimeout(doPrint, 600);
+    };
+    printWindow.onload = doPrint;
+    window.setTimeout(doPrint, 600);
+    return true;
+  };
+
+  /** «فتح» — open the roster in a new window to view it (toolbar inside). */
+  const handleRosterOpen = () => {
+    setRosterMenuOpen(false);
+    if (!openRosterWindow(false)) {
+      // Popup blocked: fall back to the in-page print path below.
+      window.print();
+    }
+  };
+
+  /**
+   * «طباعة PDF» — print the roster / save as PDF. Standalone (installed
+   * iOS PWA): window.print() on this page does nothing, so the roster opens
+   * in a fresh window (iOS opens it in Safari) and prints there; the print
+   * dialog lets the user pick a printer or "Save as PDF". Browser tabs keep
+   * the existing in-page `window.print()` path and its print CSS.
+   */
+  const handleRosterPrintPdf = () => {
+    setRosterMenuOpen(false);
+    if (isStandalone) {
+      if (!openRosterWindow(true)) {
+        window.print();
+      }
       return;
     }
-
     window.print();
+  };
+
+  /** «تحميل كصورة» — download the on-screen roster as a PNG image. */
+  const handleRosterDownloadImage = async () => {
+    setRosterMenuOpen(false);
+    const sheet = document.getElementById('printable-roster-sheet');
+    if (!sheet) {
+      alert('الكشف غير ظاهر حاليًا. أعد تحميل الصفحة ثم حاول مرة أخرى.');
+      return;
+    }
+    setRosterImageBusy(true);
+    try {
+      await downloadRosterImage(
+        sheet,
+        rosterImageFileName(selectedClinic, formatLocalDate()),
+      );
+    } catch {
+      alert('تعذر تجهيز صورة الكشف. جرّب خيار «طباعة PDF» بدلاً من ذلك.');
+    } finally {
+      setRosterImageBusy(false);
+    }
   };
 
   const isAdmin = currentUser?.role?.toUpperCase() === 'ADMIN';
@@ -2062,14 +2126,71 @@ export default function StaffDashboardPage() {
                   >
                     <RefreshCw className="w-4 h-4" />
                   </button>
-                  <button
-                    onClick={handlePrintRoster}
-                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#E2E8EE] text-xs font-semibold text-[#163C3A] hover:bg-slate-50 transition-colors"
-                    title={isStandalone ? 'فتح نافذة طباعة منفصلة لكشف الحالات المعروضة' : 'طباعة كشف الحالات المعروضة'}
-                  >
-                    <Printer className="w-3.5 h-3.5 text-[#087F78]" />
-                    <span>{isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'}</span>
-                  </button>
+                  {/* Roster print actions: the user chooses up front — open,
+                      print / save as PDF, or download as an image. */}
+                  <div className="relative flex-1 sm:flex-initial">
+                    <button
+                      onClick={() => setRosterMenuOpen((open) => !open)}
+                      aria-haspopup="menu"
+                      aria-expanded={rosterMenuOpen}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-[#E2E8EE] text-xs font-semibold text-[#163C3A] hover:bg-slate-50 transition-colors"
+                      title="خيارات الكشف: فتح أو طباعة PDF أو تحميل كصورة"
+                    >
+                      <Printer className="w-3.5 h-3.5 text-[#087F78]" />
+                      <span>{isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'}</span>
+                      <ChevronDown className="w-3.5 h-3.5 text-[#8493A6]" />
+                    </button>
+                    {rosterMenuOpen && (
+                      <>
+                        <button
+                          aria-label="إغلاق قائمة خيارات الكشف"
+                          className="fixed inset-0 z-40 cursor-default"
+                          onClick={() => setRosterMenuOpen(false)}
+                        />
+                        <div
+                          role="menu"
+                          className="absolute left-0 top-full z-50 mt-2 w-64 rounded-xl border border-[#E2E8EE] bg-white shadow-lg overflow-hidden text-right"
+                        >
+                          <button
+                            role="menuitem"
+                            onClick={handleRosterOpen}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 hover:bg-slate-50 transition-colors text-right"
+                          >
+                            <Eye className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
+                            <span>
+                              <span className="block text-xs font-bold text-[#163C3A]">فتح</span>
+                              <span className="block text-3xs text-slate-500">عرض الكشف في نافذة جديدة</span>
+                            </span>
+                          </button>
+                          <button
+                            role="menuitem"
+                            onClick={handleRosterPrintPdf}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right"
+                          >
+                            <FileText className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
+                            <span>
+                              <span className="block text-xs font-bold text-[#163C3A]">طباعة PDF</span>
+                              <span className="block text-3xs text-slate-500">طباعة الكشف أو حفظه PDF</span>
+                            </span>
+                          </button>
+                          <button
+                            role="menuitem"
+                            onClick={handleRosterDownloadImage}
+                            disabled={rosterImageBusy}
+                            className="w-full flex items-start gap-2.5 px-3.5 py-2.5 border-t border-[#E2E8EE] hover:bg-slate-50 transition-colors text-right disabled:opacity-50"
+                          >
+                            <Download className="w-4 h-4 mt-0.5 shrink-0 text-[#087F78]" />
+                            <span>
+                              <span className="block text-xs font-bold text-[#163C3A]">
+                                {rosterImageBusy ? 'جارٍ تجهيز الصورة…' : 'تحميل كصورة'}
+                              </span>
+                              <span className="block text-3xs text-slate-500">تنزيل الكشف كصورة PNG</span>
+                            </span>
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -2811,7 +2932,7 @@ export default function StaffDashboardPage() {
 
             {/* PRINTABLE CLINIC EXAMINATION ROSTER (كشف العيادة اليومي للطباعة الرسمية) */}
             {!receiptApt && !walkInSuccessReceipt && (
-              <div className="hidden print:block printable-roster-sheet text-right font-sans text-black bg-white p-2">
+              <div id="printable-roster-sheet" className="hidden print:block printable-roster-sheet text-right font-sans text-black bg-white p-2">
                 {/* Official Hospital Print Header */}
                 <div className="border-b-2 border-slate-900 pb-3 mb-4 flex items-center justify-between">
                   <div className="flex items-center gap-3">
