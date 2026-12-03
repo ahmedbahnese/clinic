@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildRosterPrintHtml,
+  getRosterStatusFilterLabel,
+  escapeHtml,
+  type RosterPrintMeta,
+} from './printRoster.ts';
+import type { Appointment } from '../types/index.ts';
+
+// Ahmed 2026-12-03 21:58 EET: "طباعة الكشف مش شغالة" + the printed data must
+// match the current search selection.
+// Root cause (proved in code + platform docs): the print button called bare
+// window.print(), which WebKit silently ignores in an iOS/iPadOS home-screen
+// PWA (display-mode: standalone) — no error, no dialog, the button looks
+// dead. Receipts already handle this in components/ReceiptCard.tsx
+// (standalone → export path, browser → window.print()); the roster never got
+// the same treatment. Second bug: the printed header never recorded the
+// active status filter or search query.
+
+const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8');
+
+function apt(partial: Partial<Appointment>): Appointment {
+  return {
+    id: 'apt-1',
+    referenceNumber: 'BSCH-1001',
+    clinicId: 'clinic-a',
+    clinicName: 'عيادة السمعيات',
+    patientName: 'أحمد محمد',
+    phoneNumber: '01012345678',
+    status: 'CONFIRMED',
+    ...partial,
+  } as unknown as Appointment;
+}
+
+function meta(partial: Partial<RosterPrintMeta> = {}): RosterPrintMeta {
+  return {
+    clinicLabel: 'عيادة السمعيات',
+    dateLabel: 'الأحد، 14 ديسمبر 2026',
+    classificationLabel: 'الحجوزات المؤكدة (طابور الحضور)',
+    statusLabel: 'جميع الحالات',
+    searchQuery: '',
+    printTimeLabel: '05:41 م',
+    logoUrl: 'https://www.bsch-clinic.com/logo-main.png',
+    ...partial,
+  };
+}
+
+const audiologyApts = [
+  apt({ id: 'a1', patientName: 'أحمد محمد', phoneNumber: '01012345678', status: 'CONFIRMED', queueNumber: 1 }),
+  apt({ id: 'a2', patientName: 'سارة علي', phoneNumber: '01098765432', status: 'CHECKED_IN', queueNumber: 2, patientAge: '5 سنوات', serviceName: 'قياس سمع' }),
+];
+
+test('PrintRoster 1: rows equal the filtered selection (clinic A, 2 rows)', () => {
+  const html = buildRosterPrintHtml(audiologyApts, meta());
+  assert.ok(html.includes('أحمد محمد'), 'first patient present');
+  assert.ok(html.includes('سارة علي'), 'second patient present');
+  assert.ok(html.includes('01012345678') && html.includes('01098765432'), 'both phones present');
+  assert.ok(html.includes('عيادة السمعيات'), 'clinic label in header');
+  assert.ok(html.includes('الأحد، 14 ديسمبر 2026'), 'date label in header');
+  assert.ok(html.includes('الحجوزات المؤكدة (طابور الحضور)'), 'classification in header');
+  assert.ok(html.includes('2 مريض'), 'total counts the filtered rows');
+  assert.ok(html.includes('#1') && html.includes('#2'), 'queue numbers shown');
+  assert.ok(html.includes('مؤكد'), 'CONFIRMED row label from getStatusDisplay');
+  assert.ok(html.includes('حضر المريض (في الدور)'), 'CHECKED_IN row label from getStatusDisplay');
+  assert.ok(!html.includes('عيادة الأسنان'), 'other clinic never appears');
+  assert.ok(html.includes('dir="rtl"'), 'document is RTL');
+  assert.ok(html.includes('@page'), 'print CSS is self-contained in the document');
+});
+
+test('PrintRoster 2: a name search narrows the printed rows to the match', () => {
+  const searched = audiologyApts.filter((a) => a.patientName.includes('سارة'));
+  const html = buildRosterPrintHtml(searched, meta({ searchQuery: 'سارة' }));
+  assert.ok(html.includes('سارة علي'), 'matching patient present');
+  assert.ok(!html.includes('أحمد محمد'), 'non-matching patient excluded');
+  assert.ok(html.includes('1 مريض'), 'total follows the narrowed list');
+  assert.ok(html.includes('بحث:'), 'search is recorded in the header');
+  assert.ok(html.includes('سارة'), 'search query value in the header');
+});
+
+test('PrintRoster 3: header records the active status filter; hidden when ALL', () => {
+  const completed = buildRosterPrintHtml(
+    [apt({ patientName: 'منى حسن', status: 'COMPLETED' })],
+    meta({ statusLabel: getRosterStatusFilterLabel('COMPLETED') }),
+  );
+  assert.ok(completed.includes('الحالة:'), 'status row shown when filtered');
+  assert.ok(completed.includes('مكتمل (تم الكشف)'), 'status filter label in header');
+  assert.ok(completed.includes('مكتمل (تم الكشف)'), 'COMPLETED row label matches');
+
+  const unfiltered = buildRosterPrintHtml(audiologyApts, meta({ statusLabel: 'جميع الحالات' }));
+  assert.ok(!unfiltered.includes('الحالة:'), 'no status row when the filter is ALL');
+  assert.equal(getRosterStatusFilterLabel('ALL'), 'جميع الحالات');
+  assert.equal(getRosterStatusFilterLabel('PENDING_REVIEW'), 'قيد المراجعة');
+  assert.equal(getRosterStatusFilterLabel('CANCELLED'), 'ملغي');
+});
+
+test('PrintRoster 4: empty selection prints the empty state, not a blank page', () => {
+  const html = buildRosterPrintHtml([], meta({ dateLabel: 'حجوزات الغد' }));
+  assert.ok(html.includes('لا توجد حالات مسجلة في هذا الكشف'), 'empty-state message present');
+  assert.ok(html.includes('0 مريض'), 'total is zero');
+  assert.ok(!html.includes('<tbody>'), 'no table body for an empty roster');
+});
+
+test('PrintRoster 5: user-derived strings are escaped in the print document', () => {
+  const html = buildRosterPrintHtml(
+    [apt({ patientName: 'Test <script>alert(1)</script>', phoneNumber: '01000000000' })],
+    meta({ searchQuery: '"><img src=x onerror=alert(1)>' }),
+  );
+  assert.ok(!html.includes('<script>alert(1)</script>'), 'no raw script tag from the name');
+  assert.ok(!html.includes('<img src=x'), 'no raw img tag from the search query');
+  assert.ok(html.includes('&lt;script&gt;'), 'name is escaped');
+  assert.equal(escapeHtml('<a href="x">&\'</a>'), '&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;');
+});
+
+const DASH = 'app/staff/(protected)/dashboard/page.tsx';
+
+test('PrintRoster 6: dashboard handler prints via a fresh window in standalone mode, with a window.print() fallback', () => {
+  const src = read(DASH);
+  assert.ok(src.includes('handlePrintRoster'), 'handler exists');
+  assert.ok(src.includes("window.open('', '_blank')"), 'opens a fresh print window');
+  assert.ok(
+    src.includes('buildRosterPrintHtml(displayedAppointments,'),
+    'print document is built from displayedAppointments — the exact list on screen',
+  );
+  assert.ok(src.includes('printWindow.document.write(html)'), 'roster HTML written into the new window');
+  assert.ok(src.includes('printWindow.document.close()'), 'new document closed before printing');
+  assert.ok(src.includes('printWindow.print()'), 'print() is called on the new window, not the PWA page');
+  assert.ok(src.includes("if (!printWindow)"), 'popup-blocked case is handled');
+  assert.ok(src.includes('onClick={handlePrintRoster}'), 'button uses the handler');
+  assert.ok(!src.includes('onClick={() => window.print()}'), 'no bare window.print() left on the print button');
+  assert.ok(src.includes("window.matchMedia('(display-mode: standalone)')"), 'standalone detection via display-mode');
+  assert.ok(src.includes('standalone?: boolean'), 'standalone detection via navigator.standalone');
+  assert.ok(src.includes("isStandalone ? 'فتح نافذة الطباعة' : 'طباعة الكشف'"), 'button label tells standalone users a print window opens');
+});
+
+test('PrintRoster 7: DOM roster header records status filter + search query', () => {
+  const src = read(DASH);
+  assert.ok(
+    src.includes('getRosterStatusFilterLabel(selectedStatus)'),
+    'in-page roster header shows the active status filter',
+  );
+  assert.ok(src.includes('بحث:'), 'in-page roster header shows the active search query');
+  assert.ok(src.includes("selectedStatus !== 'ALL'"), 'status row only when a status filter is active');
+  assert.ok(src.includes("searchQuery.trim() !== ''"), 'search row only when a query is typed');
+});
+
+test('PrintRoster 8: print CSS keeps the fallback in-page roster visible', () => {
+  const css = read('app/globals.css');
+  assert.ok(css.includes('.printable-roster-sheet'), 'roster print rules exist');
+  assert.ok(
+    css.includes('.printable-roster-sheet,') && css.includes('visibility: visible !important'),
+    'roster (and its children) are made visible in print',
+  );
+  assert.ok(css.includes('display: block !important'), 'roster is displayed in print despite the hidden class');
+  assert.ok(css.includes('.printable-roster-sheet thead'), 'table header repeats across printed pages');
+});
