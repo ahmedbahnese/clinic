@@ -5,7 +5,8 @@ import path from 'node:path';
 import { appointmentStore } from '../services/appointmentService.ts';
 import { AuthService } from '../services/authService.ts';
 import { verifyTurnstileToken } from './turnstile.ts';
-import { testAppointmentDate } from './testDates.ts';
+import { testAppointmentDate, nextBookableWeekday } from './testDates.ts';
+import { getTodayCairoDateString } from './rules.ts';
 import { checkRateLimit } from './otp.ts';
 import type { StaffUser, Clinic } from '../types/index.ts';
 
@@ -674,6 +675,363 @@ test('Security 19: Clinic transfer enforces schedule, active status, capacity, a
   assert.match(recepCrossRes.error || '', /عيادة أخرى/);
 });
 
+test('Security 74: Transfer with a new target date moves the appointment and records old -> new date', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'سارة أحمد علي حسن',
+    phoneNumber: '01077001122',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(createRes.success);
+  const apt = createRes.appointment!;
+  const originalDate = apt.appointmentDate;
+
+  // A Saturday two weeks out: a dentistry working day, far from other
+  // fixtures, so no capacity collision from unrelated tests.
+  const targetDate = addDays(nextBookableWeekday(6), 14);
+  assert.notEqual(targetDate, originalDate);
+  const res = await appointmentStore.transferClinic(apt.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, targetDate);
+  assert.equal(res.success, true, res.error);
+  assert.equal(res.appointment!.appointmentDate, targetDate);
+  assert.equal(res.appointment!.clinicId, 'dentistry');
+  assert.equal(res.appointment!.status, 'CONFIRMED');
+  const note = res.appointment!.statusHistory.at(-1)?.note || '';
+  assert.ok(note.includes(`${originalDate} ← ${targetDate}`), 'Transfer note must record old date -> new date');
+});
+
+test('Security 75: Transfer without a target date keeps the original date (backward compatible)', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'عمر خالد سعيد إبراهيم',
+    phoneNumber: '01077002233',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(createRes.success);
+  const apt = createRes.appointment!;
+  const res = await appointmentStore.transferClinic(apt.id, 'nutrition', 'nutrition_first_visit', 'تحويل عيادة', adminStaff);
+  assert.equal(res.success, true, res.error);
+  assert.equal(res.appointment!.appointmentDate, apt.appointmentDate);
+});
+
+test('Security 76: Transfer rejects a target date that is not a working day of the target clinic', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'ليلى محمد حسن علي',
+    phoneNumber: '01077003344',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(createRes.success);
+  const apt = createRes.appointment!;
+  // Neuro works Saturdays only; a Sunday two weeks out must be rejected.
+  const sunday = addDays(nextBookableWeekday(0), 14);
+  const res = await appointmentStore.transferClinic(apt.id, 'neuro', 'neuro_first_visit', 'تحويل عيادة', adminStaff, undefined, sunday);
+  assert.equal(res.success, false);
+  assert.match(res.error || '', /لا تعمل في هذا اليوم/);
+  // The appointment itself is untouched by the rejected transfer.
+  assert.equal(appointmentStore.getAppointmentById(apt.id)?.clinicId, 'echo');
+});
+
+test('Security 77: Transfer to the GI exception-only follow-up is rejected outside 2027-02-22 and allowed on it', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const giFollowUpId = 'srv_gi_1794656149464';
+
+  const first = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'يوسف أحمد محمد علي',
+    phoneNumber: '01077004455',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(first.success);
+  // An ordinary GI working day (Tuesday) is NOT the exception day.
+  const tuesday = addDays(nextBookableWeekday(2), 14);
+  const rejected = await appointmentStore.transferClinic(first.appointment!.id, 'gi', giFollowUpId, 'تحويل عيادة', adminStaff, undefined, tuesday);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.error || '', /يوم الاستثناء/);
+
+  const second = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'مريم أحمد محمد علي',
+    phoneNumber: '01077005566',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(second.success);
+  // 2027-02-22 is a Monday — not a GI working day (Tue/Sat) — but it IS the
+  // service exception day, so the weekday check must not block it.
+  const allowed = await appointmentStore.transferClinic(second.appointment!.id, 'gi', giFollowUpId, 'تحويل عيادة', adminStaff, undefined, '2027-02-22');
+  assert.equal(allowed.success, true, allowed.error);
+  assert.equal(allowed.appointment!.appointmentDate, '2027-02-22');
+});
+
+test('Security 78: Transfer enforces the TARGET date service capacity, not the original date', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  // Fill dentistry extraction (capacity 4/day) on a Saturday three weeks out.
+  const targetSaturday = addDays(nextBookableWeekday(6), 21);
+  for (let i = 0; i < 4; i++) {
+    const fill = await appointmentStore.createAppointment({
+      clinicId: 'dentistry',
+      serviceId: 'dentistry_extraction',
+      patientName: `طفل اختبار السعة ${i + 1} أحمد`,
+      phoneNumber: `010770066${i}${i}`,
+      appointmentDate: targetSaturday,
+    });
+    assert.ok(fill.success, `Filler ${i + 1} must book: ${fill.error}`);
+  }
+
+  const apt = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'حسن علي محمود سعيد',
+    phoneNumber: '01077007788',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(apt.success);
+  const res = await appointmentStore.transferClinic(apt.appointment!.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, targetSaturday);
+  assert.equal(res.success, false);
+  assert.match(res.error || '', /اكتملت السعة اليومية/);
+});
+
+test('Security 79: Transfer rejects a past target date and a date beyond the one-year horizon', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-date', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const apt = await appointmentStore.createAppointment({
+    clinicId: 'echo',
+    patientName: 'نور أحمد علي حسن',
+    phoneNumber: '01077008899',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+  });
+  assert.ok(apt.success);
+
+  const past = await appointmentStore.transferClinic(apt.appointment!.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, '2020-01-01');
+  assert.equal(past.success, false);
+  assert.match(past.error || '', /ماضي/);
+
+  const tooFar = addDays(getTodayCairoDateString(), 400);
+  const horizon = await appointmentStore.transferClinic(apt.appointment!.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, tooFar);
+  assert.equal(horizon.success, false);
+  assert.match(horizon.error || '', /عام/);
+
+  const badFormat = await appointmentStore.transferClinic(apt.appointment!.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, 'not-a-date');
+  assert.equal(badFormat.success, false);
+  assert.match(badFormat.error || '', /غير صالح/);
+});
+
+test('Security 80: Dated transfer RPC migration defines the 6-param overload and keeps the 5-param one', () => {
+  const migrationPath = path.join(process.cwd(), 'supabase', 'migrations', '20261203000000_transfer_with_target_date.sql');
+  assert.ok(fs.existsSync(migrationPath), 'Dated transfer migration file must exist');
+  const content = fs.readFileSync(migrationPath, 'utf8');
+
+  assert.ok(content.includes('p_target_appointment_date DATE DEFAULT NULL'), 'New overload must accept an optional target date (NULL = original date)');
+  assert.ok(!content.includes('DROP FUNCTION IF EXISTS public.transfer_appointment_clinic_atomic(TEXT, TEXT, TEXT, UUID, TEXT)'), 'The 5-param overload must NOT be dropped');
+  assert.ok(content.includes('appointment_date = v_target_date'), 'The UPDATE must move the appointment to the target date');
+  assert.ok(content.includes('v_target_date := COALESCE(p_target_appointment_date, v_apt.appointment_date)'), 'NULL target date must fall back to the original date');
+  assert.ok(content.includes('exception_only'), 'Migration must enforce the exceptionOnly rule');
+  assert.ok(content.includes('تاريخ ماضي'), 'Migration must reject a past target date');
+  assert.ok(content.includes("INTERVAL '365 days'"), 'Migration must enforce the one-year horizon');
+  assert.ok(content.includes('GRANT EXECUTE ON FUNCTION public.transfer_appointment_clinic_atomic(TEXT, TEXT, TEXT, UUID, TEXT, DATE)'), 'New overload must be granted to authenticated/service_role');
+});
+
+test('Security 81: Same-clinic transfer to a different service succeeds (same day)', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-same-clinic', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  // A Saturday four weeks out: a dentistry working day, far from other
+  // fixtures, so no capacity collision from unrelated tests.
+  const saturday = addDays(nextBookableWeekday(6), 28);
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    serviceId: 'dentistry_extraction',
+    patientName: 'كريم أحمد علي حسن',
+    phoneNumber: '01077101122',
+    appointmentDate: saturday,
+  });
+  assert.ok(createRes.success, createRes.error);
+  const apt = createRes.appointment!;
+  assert.equal(apt.serviceId, 'dentistry_extraction');
+
+  // Availability for the same clinic+day counts the appointment itself —
+  // excluding it (as the transfer modal does) frees exactly one slot.
+  const availAll = await appointmentStore.getClinicAvailability('dentistry', saturday);
+  const availExcl = await appointmentStore.getClinicAvailability('dentistry', saturday, apt.id);
+  assert.ok(availAll && availExcl);
+  assert.equal(availExcl.clinicBooked, availAll.clinicBooked - 1);
+  assert.equal(
+    availExcl.services.find((s) => s.id === 'dentistry_extraction')!.booked,
+    availAll.services.find((s) => s.id === 'dentistry_extraction')!.booked - 1
+  );
+
+  const res = await appointmentStore.transferClinic(apt.id, 'dentistry', 'dentistry_filling', 'تحويل عيادة', adminStaff, undefined, saturday);
+  assert.equal(res.success, true, res.error);
+  assert.equal(res.appointment!.clinicId, 'dentistry');
+  assert.equal(res.appointment!.serviceId, 'dentistry_filling');
+  assert.equal(res.appointment!.appointmentDate, saturday);
+  assert.equal(res.appointment!.status, 'CONFIRMED');
+});
+
+test('Security 82: Same-clinic transfer to a different day succeeds with the service kept', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-same-clinic', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const fromSaturday = addDays(nextBookableWeekday(6), 28);
+  const toSaturday = addDays(nextBookableWeekday(6), 35);
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    serviceId: 'dentistry_extraction',
+    patientName: 'جنى أحمد علي حسن',
+    phoneNumber: '01077102233',
+    appointmentDate: fromSaturday,
+  });
+  assert.ok(createRes.success, createRes.error);
+  const apt = createRes.appointment!;
+
+  const res = await appointmentStore.transferClinic(apt.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, toSaturday);
+  assert.equal(res.success, true, res.error);
+  assert.equal(res.appointment!.clinicId, 'dentistry');
+  assert.equal(res.appointment!.serviceId, 'dentistry_extraction');
+  assert.equal(res.appointment!.appointmentDate, toSaturday);
+  assert.equal(res.appointment!.status, 'CONFIRMED');
+  assert.ok((res.appointment!.queueNumber || 0) >= 1, 'A new queue number is computed for the new day');
+  assert.equal(appointmentStore.getAppointmentById(apt.id)?.appointmentDate, toSaturday);
+});
+
+test('Security 83: Same-clinic same-service same-day transfer is rejected as a no-op', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-same-clinic', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const saturday = addDays(nextBookableWeekday(6), 42);
+  const createRes = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    serviceId: 'dentistry_extraction',
+    patientName: 'سلمى أحمد علي حسن',
+    phoneNumber: '01077103344',
+    appointmentDate: saturday,
+  });
+  assert.ok(createRes.success, createRes.error);
+  const apt = createRes.appointment!;
+
+  // Explicit same date.
+  const res = await appointmentStore.transferClinic(apt.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff, undefined, saturday);
+  assert.equal(res.success, false);
+  assert.match(res.error || '', /لا يوجد تغيير/);
+
+  // Omitted date defaults to the original date — also a no-op.
+  const resNoDate = await appointmentStore.transferClinic(apt.id, 'dentistry', 'dentistry_extraction', 'تحويل عيادة', adminStaff);
+  assert.equal(resNoDate.success, false);
+  assert.match(resNoDate.error || '', /لا يوجد تغيير/);
+
+  // The appointment itself is untouched by the rejected transfers.
+  const after = appointmentStore.getAppointmentById(apt.id)!;
+  assert.equal(after.clinicId, 'dentistry');
+  assert.equal(after.serviceId, 'dentistry_extraction');
+  assert.equal(after.appointmentDate, saturday);
+});
+
+test('Security 84: Same-clinic transfer to a full service/day is rejected', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-same-clinic', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  // Fill dentistry filling (capacity 4/day) on a Saturday seven weeks out.
+  const fullSaturday = addDays(nextBookableWeekday(6), 49);
+  for (let i = 0; i < 4; i++) {
+    const fill = await appointmentStore.createAppointment({
+      clinicId: 'dentistry',
+      serviceId: 'dentistry_filling',
+      patientName: `طفل اختبار التحويل ${i + 1} أحمد`,
+      phoneNumber: `010771044${i}${i}`,
+      appointmentDate: fullSaturday,
+    });
+    assert.ok(fill.success, `Filler ${i + 1} must book: ${fill.error}`);
+  }
+
+  const otherSaturday = addDays(nextBookableWeekday(6), 56);
+  const apt = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    serviceId: 'dentistry_extraction',
+    patientName: 'فارس أحمد علي حسن',
+    phoneNumber: '01077105566',
+    appointmentDate: otherSaturday,
+  });
+  assert.ok(apt.success, apt.error);
+
+  const res = await appointmentStore.transferClinic(apt.appointment!.id, 'dentistry', 'dentistry_filling', 'تحويل عيادة', adminStaff, undefined, fullSaturday);
+  assert.equal(res.success, false);
+  assert.match(res.error || '', /اكتملت السعة اليومية/);
+
+  // The appointment itself is untouched by the rejected transfer.
+  const after = appointmentStore.getAppointmentById(apt.appointment!.id)!;
+  assert.equal(after.serviceId, 'dentistry_extraction');
+  assert.equal(after.appointmentDate, otherSaturday);
+});
+
+test('Security 85: Same-clinic transfer to the GI exception-only follow-up still obeys the exception day', async () => {
+  const adminStaff: StaffUser = {
+    id: 'admin-transfer-same-clinic', username: 'admin', name: 'مدير النظام', role: 'ADMIN', active: true,
+  };
+  const giFollowUpId = 'srv_gi_1794656149464';
+  // An ordinary GI working day (Tuesday) two weeks out.
+  const tuesday = addDays(nextBookableWeekday(2), 14);
+
+  const first = await appointmentStore.createAppointment({
+    clinicId: 'gi',
+    serviceId: 'gi_first_visit',
+    patientName: 'آدم أحمد محمد علي',
+    phoneNumber: '01077106677',
+    appointmentDate: tuesday,
+  });
+  assert.ok(first.success, first.error);
+  const rejected = await appointmentStore.transferClinic(first.appointment!.id, 'gi', giFollowUpId, 'تحويل عيادة', adminStaff, undefined, tuesday);
+  assert.equal(rejected.success, false);
+  assert.match(rejected.error || '', /يوم الاستثناء/);
+
+  const second = await appointmentStore.createAppointment({
+    clinicId: 'gi',
+    serviceId: 'gi_first_visit',
+    patientName: 'رقية أحمد محمد علي',
+    phoneNumber: '01077107788',
+    appointmentDate: tuesday,
+  });
+  assert.ok(second.success, second.error);
+  // 2027-02-22 is a Monday — not a GI working day — but it IS the service
+  // exception day, so the same-clinic transfer onto it must be allowed.
+  const allowed = await appointmentStore.transferClinic(second.appointment!.id, 'gi', giFollowUpId, 'تحويل عيادة', adminStaff, undefined, '2027-02-22');
+  assert.equal(allowed.success, true, allowed.error);
+  assert.equal(allowed.appointment!.clinicId, 'gi');
+  assert.equal(allowed.appointment!.serviceId, giFollowUpId);
+  assert.equal(allowed.appointment!.appointmentDate, '2027-02-22');
+});
+
+test('Security 86: Dated transfer RPC migration allows same-clinic transfers and rejects only the no-op', () => {
+  const migrationPath = path.join(process.cwd(), 'supabase', 'migrations', '20261203000000_transfer_with_target_date.sql');
+  assert.ok(fs.existsSync(migrationPath), 'Dated transfer migration file must exist');
+  const content = fs.readFileSync(migrationPath, 'utf8');
+
+  assert.ok(!content.includes('الحجز مسجل بالفعل في نفس العيادة المختارة.'), 'The old same-clinic rejection must be gone');
+  assert.ok(content.includes('لا يوجد تغيير — اختر خدمة أو يومًا مختلفًا'), 'The migration must reject a true no-op (same clinic + service + date)');
+  assert.ok(content.includes('v_apt.clinic_id = p_target_clinic_id'), 'The no-op check must compare the source and target clinic');
+  assert.ok(content.includes('v_apt.service_id = p_target_service_id'), 'The no-op check must compare the source and target service');
+  assert.ok(content.includes('v_apt.appointment_date = v_target_date'), 'The no-op check must compare the original and target date');
+  assert.ok(content.includes('AND id != v_apt.id;'), 'The clinic capacity count must exclude the appointment itself');
+  assert.ok(!content.includes('DROP FUNCTION IF EXISTS public.transfer_appointment_clinic_atomic(TEXT, TEXT, TEXT, UUID, TEXT)'), 'The 5-param overload must still NOT be dropped');
+});
+
+function addDays(isoDate: string, days: number): string {
+  const value = new Date(`${isoDate}T12:00:00.000Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
 test('Security 20: SQL Migration Integrity - Verifies column names, safe index swap, and sequence', () => {
   const migrationPath = path.join(process.cwd(), 'supabase', 'migrations', '20261101020000_clinic_services_capacity_and_schedules.sql');
   assert.ok(fs.existsSync(migrationPath), 'Migration file must exist');
@@ -1107,6 +1465,14 @@ test('Security 42: Phase 8.10 - Concurrency serialization: FOR UPDATE row lock a
 
   // Verify advisory lock in transfer_appointment_clinic_atomic
   assert.ok(content.includes("pg_advisory_xact_lock(hashtext('booking_' || p_target_clinic_id || '_' || v_apt.appointment_date::text))"), 'Clinic transfer RPC must acquire transactional advisory lock');
+
+  // Transfer with a target date (2026-12-03): the new 6-param overload locks
+  // on the TARGET date, not the original appointment date — otherwise two
+  // transfers to the same new day could race past the capacity check.
+  const datedMigrationPath = path.join(process.cwd(), 'supabase', 'migrations', '20261203000000_transfer_with_target_date.sql');
+  const datedContent = fs.readFileSync(datedMigrationPath, 'utf8');
+  assert.ok(datedContent.includes("pg_advisory_xact_lock(hashtext('booking_' || p_target_clinic_id || '_' || v_target_date::text))"), 'Dated transfer RPC must lock the target clinic+date');
+  assert.ok(datedContent.includes("pg_advisory_xact_lock(hashtext('patient_day_' || v_apt.phone_number || '_' || v_target_date::text))"), 'Dated transfer RPC must lock the patient+target-date');
 });
 
 test('Security 43: Phase 8.11 - Direct RPC authorization: spoofed or unverified staff identities are rejected', () => {
@@ -1484,48 +1850,86 @@ test('Security 56: RLS & Privilege Protection - Direct UPDATE on cancellation_re
   }
 });
 
-test('Security 57: Clinic Confinement - Receptionist without assigned clinic (null/empty clinicId) is strictly denied reviewing any cancellation request', async () => {
-  const newApt = await appointmentStore.createAppointment({
+test('Security 57: General Receptionist - Receptionist without assigned clinic (null/empty clinicId) is the GENERAL receptionist: sees and approves requests for ALL clinics', async () => {
+  // Nutrition appointment + request
+  const aptNut = await appointmentStore.createAppointment({
     clinicId: 'nutrition',
     patientName: 'سعيد عبد العال شرف',
     phoneNumber: '01011998877',
     appointmentDate: testAppointmentDate('2026-11-25'),
     appointmentTime: '11:00',
   });
-  assert.equal(newApt.success, true);
-  const apt = newApt.appointment!;
+  assert.equal(aptNut.success, true);
+  const apt1 = aptNut.appointment!;
 
-  const req = await appointmentStore.requestCancellation({
-    referenceNumber: apt.referenceNumber,
+  const req1 = await appointmentStore.requestCancellation({
+    referenceNumber: apt1.referenceNumber,
     phoneNumber: '01011998877',
     reason: 'اعتذار عن الحضور',
   });
-  assert.equal(req.success, true);
-  const requestId = req.requestId!;
+  assert.equal(req1.success, true);
 
-  // Receptionist with no clinic assigned
-  const unassignedReceptionist: StaffUser = {
+  // Dentistry appointment + request (a different clinic). Booked on the
+  // 2026-11-26 fixture date, NOT 2026-11-25: the 2026-11-25 dentistry
+  // fixtures (Security 47/48/49) already fill dentistry extraction to its
+  // 4/day cap on the mapped date, so a second dentistry booking there
+  // would collide in the shared mock store.
+  const aptDen = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    patientName: 'ليلى حسن عبد الله',
+    phoneNumber: '01011998878',
+    appointmentDate: testAppointmentDate('2026-11-26'),
+    appointmentTime: '11:15',
+  });
+  assert.equal(aptDen.success, true);
+  const apt2 = aptDen.appointment!;
+
+  const req2 = await appointmentStore.requestCancellation({
+    referenceNumber: apt2.referenceNumber,
+    phoneNumber: '01011998878',
+    reason: 'ظرف عائلي',
+  });
+  assert.equal(req2.success, true);
+
+  // General receptionist: no clinic assigned (NULL in the DB)
+  const generalReceptionist: StaffUser = {
     id: 'staff-rec-unassigned-57',
     username: 'rec.unassigned57',
-    name: 'موظف استقبال بدون عيادة',
+    name: 'موظف استقبال عام',
     role: 'RECEPTIONIST',
     clinicId: undefined,
     active: true,
   };
 
+  // 1. Listing sees requests from BOTH clinics
+  const list = await appointmentStore.getCancellationRequests({}, generalReceptionist);
+  const listedRefs = list.map((r) => r.referenceNumber);
+  assert.ok(listedRefs.includes(apt1.referenceNumber), 'General receptionist must see the nutrition request');
+  assert.ok(listedRefs.includes(apt2.referenceNumber), 'General receptionist must see the dentistry request');
+
+  // 2. Approval succeeds and cancels the appointment atomically
   const reviewRes = await appointmentStore.reviewCancellationRequest(
-    requestId,
+    req1.requestId!,
     'APPROVED',
-    unassignedReceptionist,
-    'محاولة اعتماد من موظف استقبال بدون عيادة'
+    generalReceptionist,
+    'اعتماد من موظف الاستقبال العام'
   );
+  assert.equal(reviewRes.success, true, 'General receptionist must be able to approve a request');
+  const cancelledApt = appointmentStore.getAppointmentById(apt1.id);
+  assert.equal(cancelledApt?.status, 'CANCELLED');
 
-  assert.equal(reviewRes.success, false, 'Unassigned receptionist must be rejected from reviewing requests');
-  assert.match(reviewRes.error || '', /غير مصرح.*موظف الاستقبال غير معين على عيادة/);
-
-  // Must not be able to list any cancellation requests
-  const list = await appointmentStore.getCancellationRequests({}, unassignedReceptionist);
-  assert.equal(list.length, 0, 'Unassigned receptionist must see 0 cancellation requests');
+  // 3. 'general' clinicId behaves the same as no clinic
+  const generalAlias: StaffUser = {
+    ...generalReceptionist,
+    id: 'staff-rec-general-57',
+    username: 'rec.general57',
+    clinicId: 'general',
+  };
+  const list2 = await appointmentStore.getCancellationRequests({}, generalAlias);
+  assert.ok(
+    list2.map((r) => r.referenceNumber).includes(apt2.referenceNumber),
+    "'general' receptionist must also see all clinics"
+  );
 });
 
 test('Security 58: Clinic Confinement - Receptionist cannot review cancellation request belonging to another clinic', async () => {
@@ -1568,7 +1972,7 @@ test('Security 58: Clinic Confinement - Receptionist cannot review cancellation 
   assert.match(reviewRes.error || '', /غير مصرح لموظف الاستقبال بمراجعة طلبات إلغاء خاصة بعيادة أخرى/);
 });
 
-test('Security 59: Role Authorization - Doctor is strictly blocked from reviewing cancellation requests', async () => {
+test('Security 59: Role Authorization - Doctor of the appointment clinic CAN review its cancellation requests (own clinic only)', async () => {
   const newApt = await appointmentStore.createAppointment({
     clinicId: 'nutrition',
     patientName: 'ياسر كمال المنشاوي',
@@ -1587,29 +1991,55 @@ test('Security 59: Role Authorization - Doctor is strictly blocked from reviewin
   assert.equal(req.success, true);
   const requestId = req.requestId!;
 
-  // Doctor assigned to DENTISTRY
+  // A dentistry appointment + pending request (another clinic). Booked on
+  // a different fixture date than the crowded 2026-11-25 dentistry
+  // fixtures: dentistry extraction caps at 4/day and 2026-11-25 is already
+  // full by the time this test runs.
+  const otherApt = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    patientName: 'هند سامي إبراهيم',
+    phoneNumber: '01222446689',
+    appointmentDate: testAppointmentDate('2026-11-26'),
+    appointmentTime: '12:15',
+  });
+  assert.equal(otherApt.success, true);
+  const otherReq = await appointmentStore.requestCancellation({
+    referenceNumber: otherApt.appointment!.referenceNumber,
+    phoneNumber: '01222446689',
+    reason: 'ظرف طارئ آخر',
+  });
+  assert.equal(otherReq.success, true);
+
+  // Doctor assigned to NUTRITION (the appointment's clinic)
   const doctor: StaffUser = {
     id: 'staff-doc-dent-59',
     username: 'dr.dent59',
-    name: 'دكتور الأسنان',
+    name: 'دكتور التغذية',
     role: 'DOCTOR',
     clinicId: 'nutrition',
     active: true,
   };
 
+  // 1. Listing: sees own clinic's request, NOT the other clinic's
+  const list = await appointmentStore.getCancellationRequests({}, doctor);
+  const listedRefs = list.map((r) => r.referenceNumber);
+  assert.ok(listedRefs.includes(apt.referenceNumber), 'Doctor must see their own clinic request');
+  assert.equal(
+    listedRefs.includes(otherApt.appointment!.referenceNumber),
+    false,
+    'Doctor must NOT see another clinic request'
+  );
+
+  // 2. Approval of own clinic's request succeeds and cancels the appointment
   const reviewRes = await appointmentStore.reviewCancellationRequest(
     requestId,
     'APPROVED',
     doctor,
-    'محاولة اعتماد من طبيب العيادة'
+    'اعتماد من طبيب العيادة'
   );
-
-  assert.equal(reviewRes.success, false, 'Doctor must be strictly blocked from reviewing cancellation requests');
-  assert.match(reviewRes.error || '', /غير مصرح لهذا الدور بمراجعة طلبات الإلغاء/);
-
-  // Doctors must also see 0 cancellation requests in listing
-  const list = await appointmentStore.getCancellationRequests({}, doctor);
-  assert.equal(list.length, 0, 'Doctor must see 0 cancellation requests');
+  assert.equal(reviewRes.success, true, 'Doctor of the clinic must be able to approve its request');
+  const cancelledApt = appointmentStore.getAppointmentById(apt.id);
+  assert.equal(cancelledApt?.status, 'CANCELLED');
 });
 
 test('Security 60: Bot Protection - Turnstile cannot be bypassed in production by deleting or omitting turnstileToken', async () => {
@@ -1863,7 +2293,8 @@ test('Security 65: Walk-in and Transfer routes fail closed on missing service / 
   const transfer = fs.readFileSync(transferPath, 'utf8');
   assert.match(transfer, /targetServiceId/, 'Transfer route must read targetServiceId');
   assert.match(transfer, /يجب اختيار خدمة تابعة للعيادة المحول إليها/, 'Transfer route must require a target service');
-  assert.match(transfer, /transferClinic\(id, targetClinicId, targetServiceId, reason, staffUser, token\)/, 'Transfer route must pass targetServiceId to the store');
+  assert.match(transfer, /targetAppointmentDate/, 'Transfer route must accept an optional target appointment date');
+  assert.match(transfer, /transferClinic\(id, targetClinicId, targetServiceId, reason, staffUser, token, normalizedTargetDate\)/, 'Transfer route must pass targetServiceId and the target date to the store');
 
   const actionPath = path.join(process.cwd(), 'app', 'appointments', 'new', 'actions.ts');
   const action = fs.readFileSync(actionPath, 'utf8');
@@ -1887,6 +2318,142 @@ test('Security 66: Store never substitutes demo services when the central databa
   assert.match(store, /normalizePatientName\(existing\.patientName\) === normalizePatientName\(patientName\)/, 'Duplicate predicate must normalize names for legacy rows');
   assert.match(store, /existing\.dateOfBirth === dateOfBirth/, 'Duplicate predicate must compare DOB when present on both sides');
   assert.match(store, /this\.isSameChildDuplicate\(\s*a,\s*phoneCheck\.normalized/, 'createAppointment mock guard must use the shared predicate');
-  assert.match(store, /this\.isSameChildDuplicate\(a, apt\.phoneNumber, apt\.appointmentDate, apt\.patientName, apt\.dateOfBirth\)/, 'transferClinic mock guard must use the shared predicate');
+  assert.match(store, /this\.isSameChildDuplicate\(a, apt\.phoneNumber, targetDate, apt\.patientName, apt\.dateOfBirth\)/, 'transferClinic mock guard must use the shared predicate on the TARGET date');
 });
 
+
+test('Security 67: Clinic Confinement - Doctor of another clinic is denied review, and a doctor with no clinic sees nothing', async () => {
+  const newApt = await appointmentStore.createAppointment({
+    clinicId: 'nutrition',
+    patientName: 'كريم أحمد السيد',
+    phoneNumber: '01533445566',
+    appointmentDate: testAppointmentDate('2026-11-25'),
+    appointmentTime: '13:30',
+  });
+  assert.equal(newApt.success, true);
+  const apt = newApt.appointment!;
+
+  const req = await appointmentStore.requestCancellation({
+    referenceNumber: apt.referenceNumber,
+    phoneNumber: '01533445566',
+    reason: 'اعتذار',
+  });
+  assert.equal(req.success, true);
+  const requestId = req.requestId!;
+
+  // Doctor of ECHO (another clinic) attempts to review a NUTRITION request
+  const echoDoctor: StaffUser = {
+    id: 'staff-doc-echo-67',
+    username: 'dr.echo67',
+    name: 'دكتور القلب',
+    role: 'DOCTOR',
+    clinicId: 'echo',
+    active: true,
+  };
+  const crossRes = await appointmentStore.reviewCancellationRequest(
+    requestId,
+    'APPROVED',
+    echoDoctor,
+    'محاولة اعتماد من عيادة أخرى'
+  );
+  assert.equal(crossRes.success, false, 'Doctor of another clinic must be denied review');
+  assert.match(crossRes.error || '', /غير مصرح للطبيب بمراجعة طلبات إلغاء خاصة بعيادة أخرى/);
+  const crossList = await appointmentStore.getCancellationRequests({}, echoDoctor);
+  assert.equal(
+    crossList.map((r) => r.referenceNumber).includes(apt.referenceNumber),
+    false,
+    'Doctor must not list another clinic request'
+  );
+
+  // The denied review changed nothing: request still PENDING, booking active
+  const untouchedApt = appointmentStore.getAppointmentById(apt.id);
+  assert.equal(untouchedApt?.status, 'PENDING_REVIEW');
+  assert.equal(untouchedApt?.hasPendingCancellation, true);
+
+  // Doctor with no clinic: denied review and sees nothing
+  const unassignedDoctor: StaffUser = {
+    id: 'staff-doc-unassigned-67',
+    username: 'dr.unassigned67',
+    name: 'دكتور بدون عيادة',
+    role: 'DOCTOR',
+    active: true,
+  };
+  const noClinicRes = await appointmentStore.reviewCancellationRequest(
+    requestId,
+    'APPROVED',
+    unassignedDoctor,
+    'محاولة اعتماد بدون عيادة'
+  );
+  assert.equal(noClinicRes.success, false, 'Doctor with no clinic must be denied review');
+  assert.match(noClinicRes.error || '', /الطبيب غير المعين على عيادة/);
+  const noClinicList = await appointmentStore.getCancellationRequests({}, unassignedDoctor);
+  assert.equal(noClinicList.length, 0, 'Doctor with no clinic must see 0 cancellation requests');
+});
+
+test('Security 68: Cancellation Roles Wiring - Doctor role and general-receptionist carve-out are present in the migration, auth fallback, API routes and dashboard', () => {
+  const mig = fs.readFileSync(
+    path.join(process.cwd(), 'supabase', 'migrations', '20261203010000_cancellation_requests_roles.sql'),
+    'utf8'
+  );
+  // RLS policy: doctor branch + general-receptionist carve-out
+  assert.ok(mig.includes("sp.role = 'DOCTOR'"), 'RLS policy must have a DOCTOR branch');
+  assert.ok(
+    mig.includes("trim(sp.clinic_id) IN ('general', 'all')"),
+    'RLS must treat a general receptionist as all clinics'
+  );
+  assert.ok(!mig.includes('DOCTORS ARE STRICTLY FORBIDDEN'), 'Migration must drop the doctors-forbidden rule');
+  // RPC: doctor allowed, doctor confinement present, general receptionist unconstrained
+  assert.ok(mig.includes("NOT IN ('ADMIN', 'RECEPTIONIST', 'DOCTOR')"), 'RPC must allow DOCTOR');
+  assert.ok(
+    mig.includes('لا يمكن للطبيب مراجعة طلبات إلغاء خاصة بعيادة أخرى'),
+    'RPC must confine doctor to own clinic'
+  );
+  assert.ok(
+    mig.includes("trim(v_staff_record.clinic_id) NOT IN ('general', 'all')"),
+    'RPC must leave general receptionist unconstrained'
+  );
+  // Approval semantics untouched: APPROVED still cancels atomically
+  assert.ok(
+    mig.includes("p_target_status := 'CANCELLED'::appointment_status"),
+    'APPROVED must still cancel the appointment atomically'
+  );
+
+  // authService: verifySession returns 'general' for a receptionist with no clinic, same as login
+  const authSrc = fs.readFileSync(path.join(process.cwd(), 'services', 'authService.ts'), 'utf8');
+  const fallback =
+    "clinicId: profile.clinic_id || (profile.role === 'RECEPTIONIST' ? 'general' : undefined)";
+  const occurrences = authSrc.split(fallback).length - 1;
+  assert.equal(occurrences, 2, 'Both login and verifySession must apply the general-receptionist fallback');
+
+  // API routes: DOCTOR is an allowed role
+  for (const p of [
+    'app/api/staff/cancellation-requests/route.ts',
+    'app/api/staff/cancellation-requests/[id]/review/route.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(process.cwd(), p), 'utf8');
+    assert.ok(
+      src.includes(
+        "staffUser.role !== 'ADMIN' && staffUser.role !== 'RECEPTIONIST' && staffUser.role !== 'DOCTOR'"
+      ),
+      `${p} must allow DOCTOR`
+    );
+  }
+
+  // Dashboard: tab + section include doctors, doctor fetch is no longer skipped
+  const dash = fs.readFileSync(
+    path.join(process.cwd(), 'app/staff/(protected)/dashboard/page.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    dash.includes('(isReceptionist || isAdmin || isDoctor)'),
+    'Cancellations tab must be shown to doctors'
+  );
+  assert.ok(
+    dash.includes('!isReceptionist && !isAdmin && !isDoctor'),
+    'Cancellations section guard must include doctors'
+  );
+  assert.ok(
+    !dash.includes('Doctors are not authorized to review cancellation requests'),
+    'Doctor fetch skip must be removed'
+  );
+});

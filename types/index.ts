@@ -33,6 +33,10 @@ export interface ClinicService {
   exceptionDate?: string;
   exceptionCapacity?: number;
   exceptionOnly?: boolean;
+  /** Optional per-service first date (YYYY-MM-DD). No clinic_services.start_date
+   *  column exists in the repo migrations as of 2026-12-03; when one is added,
+   *  getClinicServices maps it here and transferClinic enforces it. */
+  startDate?: string;
   isWalkInOnly?: boolean;
   isActive: boolean;
   displayOrder: number;

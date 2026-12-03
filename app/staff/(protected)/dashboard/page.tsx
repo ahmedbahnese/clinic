@@ -48,7 +48,8 @@ import StaffManager from './components/StaffManager';
 import LiveQueueManager from '@/components/LiveQueueManager';
 import ReceiptCard from '@/components/ReceiptCard';
 import { Appointment, Clinic, ClinicService, ClinicScheduleException, AppointmentStatus, AuditLogItem, CancellationRequest } from '@/types';
-import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone } from '@/lib/rules';
+import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, calculateAgeFromDob, validateDateOfBirth, getTodayCairoDateString, normalizeAndValidateEgyptianPhone, BOOKING_START_DATE } from '@/lib/rules';
+import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
   if (!dateStr || typeof dateStr !== 'string') return '—';
@@ -215,6 +216,19 @@ export default function StaffDashboardPage() {
   const [loadingTransferServices, setLoadingTransferServices] = useState(false);
   const [transferReason, setTransferReason] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
+  // Transfer target date + availability (Track 1, 2026-12-03): the transfer
+  // keeps the original date unless staff pick another one from the list.
+  const [transferDate, setTransferDate] = useState('');
+  const [transferSchedules, setTransferSchedules] = useState<ClinicScheduleException[]>([]);
+  const [transferAvailability, setTransferAvailability] = useState<{
+    clinicCapacity: number;
+    clinicBooked: number;
+    clinicRemaining: number;
+    isClosed: boolean;
+    closureReason?: string;
+    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[];
+  } | null>(null);
+  const [loadingTransferAvailability, setLoadingTransferAvailability] = useState(false);
 
   // Walk-In Modal State
   const [showWalkInModal, setShowWalkInModal] = useState(false);
@@ -455,6 +469,144 @@ export default function StaffDashboardPage() {
     };
   }, [targetClinicId]);
 
+  // Transfer: default the target date to the original appointment date when
+  // the modal opens (it stays the default unless staff pick another day).
+  useEffect(() => {
+    if (transferApt) {
+      setTransferDate(transferApt.appointmentDate);
+      setTransferAvailability(null);
+    }
+  }, [transferApt]);
+
+  // Transfer: load schedule exceptions (closures / capacity overrides) for
+  // the target clinic, same source the booking form uses.
+  useEffect(() => {
+    if (!transferApt || !targetClinicId) return;
+    let active = true;
+    setTransferSchedules([]);
+    async function loadTransferSchedules() {
+      try {
+        const res = await fetch(`/api/clinics/${targetClinicId}/schedules`);
+        const data = await res.json();
+        if (active && data.schedules) setTransferSchedules(data.schedules);
+      } catch {
+        if (active) setTransferSchedules([]);
+      }
+    }
+    loadTransferSchedules();
+    return () => {
+      active = false;
+    };
+  }, [transferApt, targetClinicId]);
+
+  // Transfer: date list for the target clinic, reusing the booking form's
+  // rules (180-day window via getClinicBookingDateRange, target clinic
+  // working days, schedule exceptions). exceptionOnly services show only
+  // their exception day(s); walk-in-only services show today only.
+  const transferAvailableDates = useMemo(() => {
+    if (!transferApt) return [];
+    const targetClinic = clinics.find((c) => c.id === targetClinicId);
+    if (!targetClinic) return [];
+    const selectedService = transferServicesList.find((s) => s.id === transferServiceId) || null;
+    const today = getTodayCairoDateString();
+    const dayNames = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    const labelFor = (dateStr: string, maxCapacity: number, isException: boolean) => {
+      const d = new Date(`${dateStr}T12:00:00Z`);
+      const [, mm, dd] = dateStr.split('-');
+      return `${dayNames[d.getUTCDay()]} (${dd}/${mm})${isException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض`;
+    };
+
+    // Walk-in-only service: today only, as in the walk-in modal.
+    if (selectedService?.isWalkInOnly) {
+      return [{ dateStr: today, label: `${labelFor(today, targetClinic.maxDailySlots, false)} — حضور مباشر`, maxCapacity: targetClinic.maxDailySlots }];
+    }
+
+    const serviceExceptions = (selectedService?.exceptions?.length
+      ? selectedService.exceptions
+      : selectedService?.exceptionDate
+        ? [{ serviceId: selectedService.id, exceptionDate: selectedService.exceptionDate, exceptionCapacity: selectedService.exceptionCapacity }]
+        : []);
+    const serviceExceptionOnly = Boolean(selectedService?.exceptionOnly && serviceExceptions.length > 0);
+    const earliestAllowedDate = targetClinic.bookingStartDate || BOOKING_START_DATE;
+    const dates: { dateStr: string; label: string; maxCapacity: number }[] = [];
+
+    if (serviceExceptionOnly) {
+      for (const serviceException of serviceExceptions) {
+        if (serviceException.exceptionDate < earliestAllowedDate) continue;
+        dates.push({
+          dateStr: serviceException.exceptionDate,
+          label: labelFor(serviceException.exceptionDate, serviceException.exceptionCapacity ?? targetClinic.maxDailySlots, true),
+          maxCapacity: serviceException.exceptionCapacity ?? targetClinic.maxDailySlots,
+        });
+      }
+      return dates;
+    }
+
+    const candidateDates = getClinicBookingDateRange(today, BOOKING_START_DATE, targetClinic.bookingStartDate, 180);
+    const allowedDays = targetClinic.daysOfWeek && targetClinic.daysOfWeek.length > 0
+      ? targetClinic.daysOfWeek
+      : [0, 1, 2, 3, 4, 6];
+    for (const dateStr of candidateDates) {
+      const exception = transferSchedules.find((s) => s.scheduleDate === dateStr);
+      const isOpen = exception ? !exception.isClosed : allowedDays.includes(new Date(`${dateStr}T12:00:00Z`).getUTCDay());
+      const serviceException = serviceExceptions.find((e) => e.exceptionDate === dateStr);
+      if (isOpen || serviceException) {
+        const maxCapacity = serviceException?.exceptionCapacity ?? exception?.maxCapacity ?? targetClinic.maxDailySlots;
+        dates.push({ dateStr, label: labelFor(dateStr, maxCapacity, Boolean(exception || serviceException)), maxCapacity });
+      }
+    }
+    // Append a distant service exception date so it stays visible even
+    // outside the 180-day window (same as the booking form).
+    for (const serviceException of serviceExceptions) {
+      if (serviceException.exceptionDate < earliestAllowedDate || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
+      dates.push({
+        dateStr: serviceException.exceptionDate,
+        label: labelFor(serviceException.exceptionDate, serviceException.exceptionCapacity ?? targetClinic.maxDailySlots, true),
+        maxCapacity: serviceException.exceptionCapacity ?? targetClinic.maxDailySlots,
+      });
+    }
+    return dates;
+  }, [transferApt, clinics, targetClinicId, transferServicesList, transferServiceId, transferSchedules]);
+
+  // Transfer: keep the chosen date inside the available list; fall back to
+  // the first available date (the original date when it is valid there).
+  useEffect(() => {
+    if (!transferApt || transferAvailableDates.length === 0) return;
+    if (!transferAvailableDates.some((d) => d.dateStr === transferDate)) {
+      setTransferDate(transferAvailableDates[0].dateStr);
+    }
+  }, [transferApt, transferAvailableDates, transferDate]);
+
+  // Transfer: live availability (real DB counts) for the chosen date.
+  useEffect(() => {
+    if (!transferApt || !targetClinicId || !transferDate) {
+      setTransferAvailability(null);
+      return;
+    }
+    let active = true;
+    setLoadingTransferAvailability(true);
+    // Captured here: TS cannot narrow `transferApt` inside the async closure.
+    const transferAptId = transferApt.id;
+    async function loadTransferAvailability() {
+      try {
+        const token = localStorage.getItem('bsch_staff_token');
+        const res = await fetch(`/api/clinics/${targetClinicId}/availability?date=${transferDate}&excludeAppointmentId=${transferAptId}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json();
+        if (active) setTransferAvailability(data.success ? data.availability : null);
+      } catch {
+        if (active) setTransferAvailability(null);
+      } finally {
+        if (active) setLoadingTransferAvailability(false);
+      }
+    }
+    loadTransferAvailability();
+    return () => {
+      active = false;
+    };
+  }, [transferApt, targetClinicId, transferDate]);
+
   // Load services for editing clinic
   useEffect(() => {
     if (!editingClinic?.id) {
@@ -580,18 +732,6 @@ export default function StaffDashboardPage() {
   const loadCancellationRequests = useCallback(async () => {
     const token = localStorage.getItem('bsch_staff_token');
     if (!token) return;
-    // Doctors are not authorized to review cancellation requests; skip the
-    // request entirely instead of producing a 403 on every dashboard load.
-    try {
-      const savedUser = JSON.parse(localStorage.getItem('bsch_staff_user') || 'null');
-      if (savedUser?.role === 'DOCTOR') {
-        setCancellationRequests([]);
-        setLoadingCancellationRequests(false);
-        return;
-      }
-    } catch {
-      // Fall through to normal fetch if the saved profile is unreadable
-    }
     setLoadingCancellationRequests(true);
     try {
       const url = new URL('/api/staff/cancellation-requests', window.location.origin);
@@ -816,6 +956,29 @@ export default function StaffDashboardPage() {
       alert('يرجى اختيار الخدمة المطلوبة في العيادة المحول إليها قبل إتمام التحويل');
       return;
     }
+    if (!transferDate) {
+      alert('يرجى اختيار يوم الحجز في العيادة المحول إليها');
+      return;
+    }
+    // Same-clinic no-op: same clinic + same service + same day changes
+    // nothing — the server rejects it too; catch it here first.
+    if (
+      targetClinicId === transferApt.clinicId &&
+      transferServiceId === transferApt.serviceId &&
+      transferDate === transferApt.appointmentDate
+    ) {
+      alert('لا يوجد تغيير — اختر خدمة أو يومًا مختلفًا');
+      return;
+    }
+    if (transferAvailability && (transferAvailability.isClosed || transferAvailability.clinicRemaining <= 0)) {
+      alert('عفواً، سعة العيادة المحول إليها مكتملة في هذا اليوم');
+      return;
+    }
+    const selectedAvailabilityService = transferAvailability?.services.find((s) => s.id === transferServiceId);
+    if (selectedAvailabilityService && selectedAvailabilityService.remaining <= 0) {
+      alert(`عفواً، اكتملت السعة اليومية لخدمة "${selectedAvailabilityService.name}" في هذا اليوم`);
+      return;
+    }
     const token = localStorage.getItem('bsch_staff_token');
     if (!token) return;
 
@@ -830,6 +993,7 @@ export default function StaffDashboardPage() {
         body: JSON.stringify({
           targetClinicId,
           targetServiceId: transferServiceId,
+          targetAppointmentDate: transferDate,
           reason: transferReason || 'تحويل استشاري بين العيادات',
         }),
       });
@@ -840,6 +1004,8 @@ export default function StaffDashboardPage() {
         setTransferApt(null);
         setTransferReason('');
         setTransferServiceId('');
+        setTransferDate('');
+        setTransferAvailability(null);
         setRefreshKey((k) => k + 1);
       } else {
         alert(data.error || 'تعذر تحويل المريض');
@@ -1579,7 +1745,7 @@ export default function StaffDashboardPage() {
               <span>طابور الكشف المباشر (Live Queue)</span>
             </button>
 
-            {(isReceptionist || isAdmin) && (
+            {(isReceptionist || isAdmin || isDoctor) && (
               <button
                 onClick={() => setActiveTab('CANCELLATIONS')}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all shrink-0 ${
@@ -2910,7 +3076,7 @@ export default function StaffDashboardPage() {
               <div className="p-6 text-center text-xs text-red-800 bg-red-50 rounded-xl border border-red-200">
                 {cancellationRequestsError}
               </div>
-            ) : !isReceptionist && !isAdmin ? (
+            ) : !isReceptionist && !isAdmin && !isDoctor ? (
               <div className="p-8 text-center text-xs text-amber-800 bg-amber-50 rounded-xl border border-amber-200">
                 غير مصرح لهذا الحساب بالاطلاع على طلبات الإلغاء.
               </div>
@@ -3161,6 +3327,7 @@ export default function StaffDashboardPage() {
             <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
               <div>المريض: <span className="font-bold text-[#163C3A]">{transferApt.patientName}</span></div>
               <div>العيادة الحالية: <span className="font-bold text-red-700">{transferApt.clinicName}</span></div>
+              <div>تاريخ الموعد الأصلي: <span className="font-bold text-[#163C3A]">{formatArabicDate(transferApt.appointmentDate)}</span></div>
               <div>رقم الدور الحالي: <span className="font-mono font-bold">#{transferApt.queueNumber}</span></div>
             </div>
 
@@ -3173,11 +3340,14 @@ export default function StaffDashboardPage() {
                 onChange={(e) => setTargetClinicId(e.target.value)}
                 className="w-full px-3 py-2.5 rounded-xl border border-[#E2E8EE] text-sm font-bold text-[#124E4A] bg-white focus:border-[#087F78]"
               >
-                {clinics
-                  .filter((c) => c.id !== transferApt.clinicId)
+                {/* Same-clinic transfer (2026-12-03): the source clinic is
+                    listed first, marked "نفس العيادة", so staff can transfer
+                    within it to another service and/or another day. */}
+                {[...clinics.filter((c) => c.id === transferApt.clinicId),
+                  ...clinics.filter((c) => c.id !== transferApt.clinicId)]
                   .map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.location})
+                      {c.name} ({c.location}){c.id === transferApt.clinicId ? ' — نفس العيادة' : ''}
                     </option>
                   ))}
               </select>
@@ -3211,9 +3381,82 @@ export default function StaffDashboardPage() {
                 </select>
               )}
               <span className="block text-[10.5px] text-slate-400 mt-1">
-                يتم تحويل الحجز إلى خدمة فعلية تابعة للعيادة الجديدة مع تحديث المستندات والتعليمات
+                يتم تحويل الحجز إلى الخدمة المختارة مع تحديث المستندات والتعليمات — ويمكن التحويل داخل نفس العيادة إلى خدمة أو يوم آخر
               </span>
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-[#163C3A] mb-1.5">
+                اختر يوم الحجز في العيادة المحول إليها <span className="text-red-500">*</span>
+              </label>
+              {transferAvailableDates.length === 0 ? (
+                <div className="w-full px-3 py-2.5 rounded-xl border border-[#E2E8EE] text-xs text-slate-400 bg-slate-50">
+                  لا توجد تواريخ متاحة للتحويل إلى هذه العيادة — جرّب عيادة أو خدمة أخرى
+                </div>
+              ) : (
+                <select
+                  value={transferDate}
+                  onChange={(e) => setTransferDate(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E2E8EE] text-sm font-bold text-[#124E4A] bg-white focus:border-[#087F78]"
+                >
+                  {transferAvailableDates.map((d) => (
+                    <option key={d.dateStr} value={d.dateStr}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {transferServicesList.find((s) => s.id === transferServiceId)?.isWalkInOnly && (
+                <span className="block text-[11px] text-amber-700 mt-1 font-bold">خدمة حضور مباشر: التحويل متاح لليوم الحالي فقط.</span>
+              )}
+              {transferServicesList.find((s) => s.id === transferServiceId)?.exceptionOnly && (
+                <span className="block text-[11px] text-amber-700 mt-1 font-bold">خدمة استثناء: التحويل متاح في يوم الاستثناء المحدد فقط.</span>
+              )}
+              {transferDate && transferDate !== transferApt.appointmentDate && (
+                <span className="block text-[11px] text-teal-700 mt-1">
+                  سيتغير تاريخ الموعد من <strong>{formatArabicDate(transferApt.appointmentDate)}</strong> إلى <strong>{formatArabicDate(transferDate)}</strong> مع رقم دور جديد.
+                </span>
+              )}
+              {targetClinicId === transferApt.clinicId && transferServiceId === transferApt.serviceId && transferDate === transferApt.appointmentDate && (
+                <span className="block text-[11px] text-red-700 mt-1 font-bold">لا يوجد تغيير — اختر خدمة أو يومًا مختلفًا.</span>
+              )}
+            </div>
+
+            {transferDate && (
+              <div className="bg-slate-50 p-3 rounded-xl text-xs space-y-1">
+                <div className="font-bold text-[#163C3A]">المواعيد المتاحة يوم {formatArabicDate(transferDate)}:</div>
+                {loadingTransferAvailability ? (
+                  <div className="text-slate-400 flex items-center gap-2">
+                    <div className="w-3.5 h-3.5 border-2 border-[#087F78] border-t-transparent rounded-full animate-spin" />
+                    <span>جاري حساب المواعيد المتاحة...</span>
+                  </div>
+                ) : !transferAvailability ? (
+                  <div className="text-slate-400">تعذر جلب المواعيد المتاحة — سيتم التحقق من السعة عند التأكيد.</div>
+                ) : transferAvailability.isClosed ? (
+                  <div className="text-red-700 font-bold">العيادة مغلقة في هذا اليوم{transferAvailability.closureReason ? ` (${transferAvailability.closureReason})` : ''}.</div>
+                ) : (
+                  <>
+                    <div>
+                      العيادة: <span className="font-bold">المتبقي {transferAvailability.clinicRemaining} من {transferAvailability.clinicCapacity}</span>
+                      <span className="text-slate-500"> (محجوز {transferAvailability.clinicBooked})</span>
+                    </div>
+                    {(() => {
+                      const svc = transferAvailability.services.find((s) => s.id === transferServiceId);
+                      return svc ? (
+                        <div>
+                          الخدمة ({svc.name}): <span className="font-bold">المتبقي {svc.remaining} من {svc.capacity}</span>
+                          <span className="text-slate-500"> (محجوز {svc.booked})</span>
+                        </div>
+                      ) : null;
+                    })()}
+                    {(transferAvailability.clinicRemaining <= 0 ||
+                      (transferAvailability.services.find((s) => s.id === transferServiceId)?.remaining ?? 1) <= 0) && (
+                      <div className="text-red-700 font-bold">السعة مكتملة في هذا اليوم — اختر يومًا آخر أو خدمة أخرى.</div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold text-[#163C3A] mb-1.5">
@@ -3236,7 +3479,18 @@ export default function StaffDashboardPage() {
                 إلغاء
               </button>
               <button
-                disabled={isTransferring || !transferServiceId}
+                disabled={
+                  isTransferring ||
+                  !transferServiceId ||
+                  !transferDate ||
+                  transferAvailableDates.length === 0 ||
+                  (targetClinicId === transferApt.clinicId &&
+                    transferServiceId === transferApt.serviceId &&
+                    transferDate === transferApt.appointmentDate) ||
+                  Boolean(transferAvailability?.isClosed) ||
+                  (transferAvailability?.clinicRemaining ?? 1) <= 0 ||
+                  (transferAvailability?.services.find((s) => s.id === transferServiceId)?.remaining ?? 1) <= 0
+                }
                 onClick={handleConfirmTransfer}
                 className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#087F78] hover:bg-[#124E4A] text-white shadow-xs disabled:opacity-50 disabled:cursor-not-allowed"
               >

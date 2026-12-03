@@ -345,7 +345,7 @@ export class AuthService {
           username: profile.username,
           name: profile.full_name,
           role: profile.role,
-          clinicId: profile.clinic_id || undefined,
+          clinicId: profile.clinic_id || (profile.role === 'RECEPTIONIST' ? 'general' : undefined),
           active: profile.is_active,
         };
       } catch (err) {
