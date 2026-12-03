@@ -2192,14 +2192,28 @@ export default function StaffDashboardPage() {
 
                           {/* Action Buttons for Mobile View */}
                           <div className="pt-2 border-t border-slate-100 space-y-2">
-                            <button
-                              onClick={() => setReceiptApt(apt)}
-                              className="w-full py-2 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
-                              title="عرض إيصال الموعد وطباعته"
-                            >
-                              <Receipt className="w-3.5 h-3.5 text-[#087F78]" />
-                              <span>عرض الإيصال</span>
-                            </button>
+                            {/* Receipt + WhatsApp row (mobile): the WhatsApp button sits next to «عرض الإيصال» on CONFIRMED bookings */}
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={() => setReceiptApt(apt)}
+                                className="flex-1 py-2.5 px-3 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors"
+                                title="عرض إيصال الموعد وطباعته"
+                              >
+                                <Receipt className="w-3.5 h-3.5 text-[#087F78]" />
+                                <span>عرض الإيصال</span>
+                              </button>
+                              {apt.status === 'CONFIRMED' && (isReceptionist || isAdmin) && (
+                                <button
+                                  type="button"
+                                  onClick={() => openWhatsAppTicket(apt)}
+                                  className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1 shrink-0"
+                                  title="فتح رسالة واتساب جاهزة للإرسال"
+                                >
+                                  <Phone className="w-4 h-4" />
+                                  <span>واتساب</span>
+                                </button>
+                              )}
+                            </div>
 
                             {apt.status === 'PENDING_REVIEW' && (
                               <div className="flex items-center gap-2">
@@ -2237,7 +2251,7 @@ export default function StaffDashboardPage() {
                             )}
 
                             {apt.status === 'CONFIRMED' && (
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <button
                                   onClick={() => handleStatusChange(apt.id, 'CHECKED_IN', 'حضر المريض وتم تسجيل الدور ونداؤه')}
                                   className="flex-1 py-2.5 px-3 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white text-xs font-bold shadow-xs flex items-center justify-center gap-1.5"
@@ -2534,6 +2548,17 @@ export default function StaffDashboardPage() {
                                   {/* Action: Call Patient */}
                                   {apt.status === 'CONFIRMED' && (
                                     <>
+                                      {(isReceptionist || isAdmin) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => openWhatsAppTicket(apt)}
+                                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-2xs font-bold shadow-2xs"
+                                          title="فتح رسالة واتساب جاهزة للإرسال"
+                                        >
+                                          <Phone className="w-3 h-3" />
+                                          <span>واتساب</span>
+                                        </button>
+                                      )}
                                       <button
                                         onClick={() => handleStatusChange(apt.id, 'CHECKED_IN', 'حضر المريض وتم تسجيل الدور ونداؤه')}
                                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB] hover:bg-blue-700 text-white text-2xs font-bold shadow-2xs"
