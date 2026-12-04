@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image';
 import { ChevronLeft, ChevronRight, ExternalLink, X } from 'lucide-react';
 import { resolveNoticeAnnouncements, type DisplayAnnouncement } from '@/lib/announcementVisibility';
+import { isCarouselImageOptimizable } from '@/lib/carouselImage';
 import type { NoticeBarConfig, NoticeBarDisplayConfig } from '@/types/cms';
 
 type Props = { config?: NoticeBarConfig; slot?: NoticeBarDisplayConfig['placement'] };
@@ -48,7 +49,7 @@ function MediaPanel({ item, modal = false, onMediaReady }: { item: DisplayAnnoun
   const [failed, setFailed] = useState(false);
   const showImage = hasImage && !failed;
   return <div className={`relative w-full ${modal ? 'shrink-0' : ''} overflow-hidden bg-white ${item.image_frameless ? 'rounded-none' : modal ? 'rounded-none' : ''}`} style={{ aspectRatio: showImage ? (ratio ?? PANEL_FALLBACK_RATIO) : PANEL_NO_IMAGE_RATIO }}>
-    {showImage && <Image src={item.image_url!} alt="" fill unoptimized onLoadingComplete={(img) => { if (img.naturalWidth > 0 && img.naturalHeight > 0) setRatio(`${img.naturalWidth} / ${img.naturalHeight}`); onMediaReady?.(); }} onError={() => { setFailed(true); onMediaReady?.(); }} className={`object-contain transition-transform duration-700 ${item.image_3d ? 'scale-[1.04]' : ''}`} style={item.image_3d ? { transform: 'perspective(1000px) rotateX(3deg) rotateY(-3deg) scale(1.04)', transformOrigin: 'center center' } : undefined} sizes={modal ? '(max-width: 640px) 92vw, 620px' : '(max-width: 640px) 78vw, 430px'} />}
+    {showImage && <Image src={item.image_url!} alt="" fill unoptimized={!isCarouselImageOptimizable(item.image_url)} onLoadingComplete={(img) => { if (img.naturalWidth > 0 && img.naturalHeight > 0) setRatio(`${img.naturalWidth} / ${img.naturalHeight}`); onMediaReady?.(); }} onError={() => { setFailed(true); onMediaReady?.(); }} className={`object-contain transition-transform duration-700 ${item.image_3d ? 'scale-[1.04]' : ''}`} style={item.image_3d ? { transform: 'perspective(1000px) rotateX(3deg) rotateY(-3deg) scale(1.04)', transformOrigin: 'center center' } : undefined} sizes={modal ? '(max-width: 640px) 92vw, 620px' : '(max-width: 640px) 78vw, 430px'} />}
     {!showImage && <div className="absolute inset-0 bg-gradient-to-br from-[#0A3D39] via-[#087F78] to-[#06302f]" />}
   </div>;
 }
