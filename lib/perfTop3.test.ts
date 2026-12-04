@@ -47,7 +47,10 @@ test('PerfTop3 F1-2: the iPhone home-screen icon is untouched by the favicon swa
   const touch = bytes('public/pwa/apple-touch-icon.png');
   assert.deepEqual(pngSize(touch), { width: 512, height: 512 }, 'apple-touch-icon must stay 512x512');
   assert.notEqual(md5(touch), md5(LOGO_MAIN), 'apple-touch-icon must be the full logo, not the favicon file');
-  assert.equal(touch.length, 290649, 'apple-touch-icon must still be the approved 290,649-byte file');
+  // PWA compression (2026-12-04, Ahmed approved): the same 512x512 full-logo
+  // picture, palette-quantized — 290,649 → 127,564 B, visually identical.
+  // lib/pwaCompress.test.ts pins the ceiling; this pins the exact file.
+  assert.equal(touch.length, 127564, 'apple-touch-icon must be the compressed 127,564-byte file');
   // Layout + homepage still declare the same icon URLs (only the file
   // bytes changed, never the artwork or the declarations).
   assert.match(read('app/layout.tsx'), /url:\s*'\/icon\.png',\s*type:\s*'image\/png'/);

@@ -29,18 +29,34 @@ function pngChunks(buf: Buffer): Map<string, Buffer[]> {
   return chunks;
 }
 
-/** Minimal PNG decode (non-interlaced, 8-bit truecolour only) to read pixels. */
+/** Minimal PNG decode (non-interlaced, 8-bit truecolour or palette) to read pixels.
+ * The icon was palette-quantized on 2026-12-04 (same picture, visually
+ * identical — see PWA-COMPRESS-REPORT-2026-12-04.md), so the decoder must
+ * handle colour type 3 (palette) as well as 2 (truecolour). Either way the
+ * icon carries no alpha channel. */
 function pngPixels(path: string): { width: number; height: number; pixel: (x: number, y: number) => [number, number, number] } {
   const buf = readFileSync(path);
   const chunks = pngChunks(buf);
   const ihdr = chunks.get('IHDR')![0];
   const width = ihdr.readUInt32BE(0);
   const height = ihdr.readUInt32BE(4);
+  const colorType = ihdr[9];
   assert.equal(ihdr[8], 8, 'expected 8-bit depth');
-  assert.equal(ihdr[9], 2, 'expected truecolour (RGB) — no alpha channel allowed');
+  assert.ok(colorType === 2 || colorType === 3, `expected truecolour (2) or palette (3), got ${colorType}`);
   assert.equal(ihdr[12], 0, 'expected non-interlaced PNG');
+  // No alpha channel: truecolour has none by definition; a palette file
+  // must not carry a tRNS chunk with any entry below 255 (fully opaque).
+  const trns = chunks.get('tRNS');
+  if (trns) {
+    for (const entry of trns) {
+      for (const alpha of entry) assert.equal(alpha, 255, 'palette icon must not carry transparency');
+    }
+  }
+  const palette = colorType === 3 ? chunks.get('PLTE')![0] : null;
+  if (colorType === 3) assert.ok(palette && palette.length % 3 === 0, 'palette PNG needs a PLTE chunk');
+  const bpp = colorType === 2 ? 3 : 1;
   const raw = inflateSync(Buffer.concat(chunks.get('IDAT')!));
-  const stride = width * 3;
+  const stride = width * bpp;
   const img = Buffer.alloc(height * stride);
   let pos = 0;
   for (let y = 0; y < height; y++) {
@@ -50,9 +66,9 @@ function pngPixels(path: string): { width: number; height: number; pixel: (x: nu
     const prev = y > 0 ? img.subarray((y - 1) * stride, y * stride) : Buffer.alloc(stride);
     const out = img.subarray(y * stride, (y + 1) * stride);
     for (let i = 0; i < stride; i++) {
-      const a = i >= 3 ? out[i - 3] : 0;
+      const a = i >= bpp ? out[i - bpp] : 0;
       const b = prev[i];
-      const c = i >= 3 ? prev[i - 3] : 0;
+      const c = i >= bpp ? prev[i - bpp] : 0;
       let v: number;
       switch (filter) {
         case 0: v = row[i]; break;
@@ -72,12 +88,23 @@ function pngPixels(path: string): { width: number; height: number; pixel: (x: nu
       out[i] = v & 0xff;
     }
   }
+  // Expand palette indices to RGB24 so pixel() always returns [r, g, b].
+  const rgb = colorType === 2 ? img : (() => {
+    const out = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < width * height; i++) {
+      const idx = img[i] * 3;
+      out[i * 3] = palette![idx];
+      out[i * 3 + 1] = palette![idx + 1];
+      out[i * 3 + 2] = palette![idx + 2];
+    }
+    return out;
+  })();
   return {
     width,
     height,
     pixel: (x, y) => {
       const o = (y * width + x) * 3;
-      return [img[o], img[o + 1], img[o + 2]];
+      return [rgb[o], rgb[o + 1], rgb[o + 2]];
     },
   };
 }
@@ -89,7 +116,7 @@ const isTextPixel = ([r, _g, b]: [number, number, number]) => b > 120 && b - r >
 const isEaglePixel = ([r, g, b]: [number, number, number]) =>
   (r > 150 && g > 100 && b < 110) || luminance([r, g, b]) < 110;
 
-test('apple-touch-icon exists at 512x512, RGB with no alpha channel', () => {
+test('apple-touch-icon exists at 512x512 with no alpha channel (RGB or palette)', () => {
   assert.ok(existsSync(ICON_PATH), 'missing public/pwa/apple-touch-icon.png');
   const { width, height } = pngPixels(ICON_PATH);
   assert.equal(width, 512, 'icon width must be 512');
