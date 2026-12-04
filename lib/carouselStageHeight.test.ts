@@ -60,29 +60,42 @@ test('StageHeight 1: PR #19 left a real empty gap above/below the entrance photo
   assert.ok(!stageMatch[0].includes('bg-'), 'the stage must have no background class');
 });
 
-test('StageHeight 2: new stage equals the ACTIVE card height — zero gap on both slides', () => {
+test('StageHeight 2: new stage is FIXED at the tallest slide — zero movement on slide change (2026-12-04)', () => {
+  // Superseded 2026-12-04 (Ahmed: «ثبّت الارتفاع، والصور زي ما هي»): the
+  // PR #20 stage hugged the ACTIVE slide, so its height changed between
+  // slides (91.2px at 390px) and the dots + page below jumped on every
+  // slide change. Now the stage is fixed at the tallest slide's height,
+  // measured once from an off-screen strip — see
+  // lib/carouselStageFixed.test.ts for the full proof. This test pins the
+  // new geometry: stage = poster height whichever slide is active.
   for (const viewport of [360, 390, 414, 428, 640, 768, 1024, 1280]) {
     for (const slide of SLIDES) {
-      // Stage with this slide active = this slide's card height.
-      const stage = cardHeight(viewport, slide);
+      const stage = stage19(viewport);
       const gap = (stage - cardHeight(viewport, slide)) / 2;
-      assert.strictEqual(gap, 0, `gap with ${slide.name} active at ${viewport}px must be 0, got ${gap}`);
+      // The shorter slide is vertically centred in the fixed stage: the
+      // gap is clean section-background space OUTSIDE its card (the card
+      // itself still hugs its image, zero band inside it).
+      if (slide.name === 'poster') assert.strictEqual(gap, 0, `gap with poster active at ${viewport}px must be 0, got ${gap}`);
+      else assert.ok(gap > 40, `entrance card must sit centred in the fixed stage at ${viewport}px (offset ~${gap.toFixed(1)}px)`);
     }
-    // Side cards must fit inside the active stage at every width, so no
-    // side card ever sticks out above/below the stage.
+    // Side cards must fit inside the FIXED stage at every width, with a
+    // comfortable margin (the fixed stage is the tallest centre card,
+    // and side cards are narrower and scaled .84).
+    let minMargin = Infinity;
     for (const slide of SLIDES) {
-      const stage = cardHeight(viewport, slide);
+      const stage = stage19(viewport);
       const sideVisual = sideWidth(viewport) * (slide.h / slide.w) * 0.84;
-      assert.ok(sideVisual <= stage + 0.001, `side card for ${slide.name} at ${viewport}px (${sideVisual.toFixed(1)}) must fit the active stage (${stage.toFixed(1)})`);
+      assert.ok(sideVisual <= stage + 0.001, `side card for ${slide.name} at ${viewport}px (${sideVisual.toFixed(1)}) must fit the fixed stage (${stage.toFixed(1)})`);
+      minMargin = Math.min(minMargin, stage - sideVisual);
     }
+    assert.ok(minMargin > 90, `tightest side fit at ${viewport}px must leave a comfortable margin, got ${minMargin.toFixed(1)}px`);
   }
-  // Tightest fit anywhere: entrance active at >=640px, where the poster
-  // side card (285.6px visual) fits inside the 286.4px entrance stage.
-  const tightest = cardHeight(640, SLIDES[0]) - sideWidth(640) * (SLIDES[1].h / SLIDES[1].w) * 0.84;
-  assert.ok(tightest > 0 && tightest < 2, `tightest side fit must be a small positive margin, got ${tightest.toFixed(2)}px`);
-  // The code must measure the visible centre card, not a hidden strip.
-  assert.ok(carousel.includes('centreRef.current'), 'stage must be measured from the visible centre card');
-  assert.ok(carousel.includes('offsetHeight'), 'stage must use the rendered card height');
+  // The code must measure the strip of ALL slides, not the visible centre
+  // card, and must not re-measure on slide change.
+  assert.ok(carousel.includes('stripRef'), 'stage must be measured from the strip');
+  assert.ok(carousel.includes('measureStrip'), 'the strip measurement must exist');
+  assert.ok(carousel.includes('offsetHeight'), 'stage must use the rendered card heights');
+  assert.ok(!carousel.includes('centreRef'), 'no visible-centre-card measurement may remain');
 });
 
 test('StageHeight 3: no dark green can show while loading or in a fallback letterbox', () => {
@@ -108,14 +121,18 @@ test('StageHeight 3: no dark green can show while loading or in a fallback lette
   assert.ok(carousel.includes('bg-gradient-to-br from-[#0A3D39]'), 'the no-image gradient fallback must stay');
 });
 
-test('StageHeight 4: dots may shift when the stage height changes — that is accepted', () => {
-  // The stage height now changes between slides (e.g. 181.8px entrance vs
-  // 273px poster at 390px), so the dots row below moves with it. Ahmed's
-  // requirement is zero empty space, not fixed dots; the change animates
-  // smoothly instead of jumping.
-  assert.ok(carousel.includes('transition-[height] duration-500'), 'stage height changes must animate over 500ms');
+test('StageHeight 4: dots are FIXED now — the stage never changes height between slides', () => {
+  // Superseded 2026-12-04: PR #20 accepted dots shifting when the stage
+  // height changed between slides (181.8px entrance → 273px poster at
+  // 390px, a 91px shift). Ahmed reported that jump as the problem itself
+  // (2026-12-04 17:46 EET), so the stage is now fixed at the tallest
+  // slide and the dots row below it never moves.
+  assert.ok(carousel.includes('transition-[height] duration-500'), 'stage height changes (resize only) must animate over 500ms');
   const delta = cardHeight(390, SLIDES[1]) - cardHeight(390, SLIDES[0]);
-  assert.ok(delta > 80, `stage must change height between slides at 390px (delta ${delta.toFixed(1)}px)`);
+  assert.ok(delta > 80, `the two slides still differ in height at 390px (delta ${delta.toFixed(1)}px) — that is exactly why the stage must be fixed`);
+  // The measure effect must not depend on activeIndex, so neither a manual
+  // tap nor autoplay can move the stage or the dots.
+  assert.ok(carousel.includes('useEffect(() => { measureStrip(); }, [measureStrip, stripTick, announcements]);'), 'the measure effect must not depend on activeIndex');
   // Arrows stay vertically centred on the photo at any stage height.
   assert.ok(carousel.includes('top-1/2') && carousel.includes('-translate-y-1/2'), 'arrows must stay centred on the active slide');
 });

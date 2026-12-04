@@ -146,7 +146,8 @@ test('ModalAd 5: modal behaviour kept — close, backdrop, nav, autoplay pause, 
   // «ادخل الان» still links out (same safeLink behaviour, new tab for
   // external links).
   assert.ok(carousel.includes("target={openedLink.startsWith('/') ? undefined : '_blank'}"), 'modal link must still open externally in a new tab');
-  // The carousel itself is untouched by this change: stage still measured
-  // from the visible centre card.
-  assert.ok(carousel.includes('centreRef.current'), 'carousel stage measurement must be untouched');
+  // The carousel itself is untouched by this change: the stage is still
+  // measured from the off-screen strip (fixed at the tallest slide,
+  // 2026-12-04), so the modal change cannot move the stage or the dots.
+  assert.ok(carousel.includes('measureStrip'), 'carousel stage measurement must be untouched');
 });
