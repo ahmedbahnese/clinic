@@ -13,7 +13,10 @@ import { handleTurnstileExpired } from './turnstileWidget.ts';
 // complete a verification they cannot see. The fix restores the ALWAYS
 // visible checkbox (the state that worked 2026-12-04 10:14/10:48 EET).
 // These tests pin the visible presentation + the fail-visibly submit path
-// so no future change can silently hide the widget again.
+// so no future change can silently hide the widget again. (Test 3 was
+// superseded 2026-12-04 19:13 EET by the submit guard — see
+// lib/turnstileSubmitGuard.test.ts: the button is now disabled while the
+// token is missing, instead of letting the submit fail with the 403.)
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -46,16 +49,25 @@ test('Turnstile visible 2: expiry auto-reset (PR #35 improvement) is still in pl
   assert.deepEqual(order, ['reset', 'onExpire']);
 });
 
-test('Turnstile visible 3: booking submit fails VISIBLY (not silently) when the token is missing', () => {
+test('Turnstile visible 3: booking submit is GUARDED while the token is missing (not silently submittable)', () => {
   const bookingPage = read('app/appointments/new/page.tsx');
-  // The token is passed through (undefined when empty) so the server gate
-  // — not the client — decides, and its error is shown to the user.
+  // SUPERSEDED 2026-12-04 19:13 EET: Ahmed submitted before the slow
+  // (non-interactive, background-only) verification finished and got the
+  // 403 "complete the robot check" error. The old contract ("button never
+  // disabled on an empty token, server error shown") is replaced by the
+  // submit guard — see lib/turnstileSubmitGuard.test.ts for the full pin.
+  // The token is still passed through (undefined when empty) and the
+  // server error is still shown for real failures.
   assert.match(bookingPage, /turnstileToken: turnstileToken \|\| undefined/);
   assert.match(bookingPage, /setServerError\(result\.error \|\| /);
-  // The submit button is NOT disabled on an empty token: the user can
-  // always press it and gets the visible gate error instead of a dead form.
-  assert.match(bookingPage, /disabled=\{submitting \|\| Boolean\(activeService\?\.isWalkInOnly\)\}/);
-  assert.doesNotMatch(bookingPage, /disabled=\{[^}]*turnstileToken/);
+  // The submit button IS disabled while awaiting the token.
+  assert.match(bookingPage, /disabled=\{submitting \|\| Boolean\(activeService\?\.isWalkInOnly\) \|\| awaitingTurnstile\}/);
+  // A waiting message is shown while awaiting (and hidden once the token
+  // arrives or when Turnstile is not configured).
+  assert.match(bookingPage, /جارٍ التحقق من أنك لست روبوتًا، انتظر لحظة…/);
+  // The handler also refuses without a token (Enter-key submissions
+  // bypass a disabled button).
+  assert.match(bookingPage, /if \(isTurnstileConfigured\(\) && !turnstileToken\)/);
 });
 
 test('Turnstile visible 4: preconnect to challenges.cloudflare.com is still in place', () => {

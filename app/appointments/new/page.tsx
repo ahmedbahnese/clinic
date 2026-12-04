@@ -37,6 +37,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
+import { isTurnstileConfigured } from '@/lib/turnstileWidget';
 import { submitBooking } from './actions';
 import {
   normalizeAndValidateEgyptianPhone,
@@ -154,6 +155,17 @@ function NewAppointmentForm() {
   // Turnstile bot-protection token. Stays '' until the widget exists
   // (NEXT_PUBLIC_TURNSTILE_SITE_KEY configured) — see TurnstileWidget.
   const [turnstileToken, setTurnstileToken] = useState('');
+  // Submit guard (2026-12-04 19:13 EET: Ahmed submitted before the slow
+  // verification finished and got the 403 "complete the robot check"
+  // error): while Turnstile is configured and no token has arrived yet,
+  // the submit stays disabled and a waiting message is shown. The token
+  // arrives via the background check (widget is non-interactive since
+  // 2026-12-04 19:17 EET — no checkbox), so the waiting message is the
+  // only signal. On expiry the auto-reset clears the token and the guard
+  // re-engages until the fresh token arrives. When Turnstile is NOT
+  // configured the guard is off entirely and the form submits as before.
+  const [turnstileLoadFailed, setTurnstileLoadFailed] = useState(false);
+  const awaitingTurnstile = isTurnstileConfigured() && !turnstileToken;
   // Tokens are single-use: reset the widget after every submission attempt
   // so a retry gets a fresh token (a redeemed token fails siteverify).
   const turnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
@@ -435,6 +447,15 @@ function NewAppointmentForm() {
     try {
       if (activeService?.isWalkInOnly) {
         setServerError('هذه الخدمة بالحضور المباشر فقط ولا يتم الحجز الإلكتروني بها. يرجى التوجه للاستقبال في نفس اليوم.');
+        return;
+      }
+      // Submit guard: the button is disabled while awaiting the token,
+      // but Enter-key submission bypasses a disabled button — so the
+      // handler also refuses to call the server without a token (when
+      // Turnstile is configured). The user sees a wait message instead
+      // of the 403 "complete the robot check" error.
+      if (isTurnstileConfigured() && !turnstileToken) {
+        setServerError('جارٍ التحقق من أنك لست روبوتًا، يرجى الانتظار لحظة ثم إعادة المحاولة.');
         return;
       }
       const dobAge = calculateAgeFromDob(values.dateOfBirth, values.appointmentDate || getTodayCairoDateString());
@@ -1147,16 +1168,31 @@ function NewAppointmentForm() {
                   action="booking"
                   onToken={setTurnstileToken}
                   onExpire={() => setTurnstileToken('')}
+                  onLoadError={() => setTurnstileLoadFailed(true)}
                 />
+                {/* Submit guard: while the (invisible, non-interactive)
+                    verification is still running, the button below is
+                    disabled and this waiting state is the only signal.
+                    If the widget script failed to load, TurnstileWidget
+                    shows its own error instead — never a disabled button
+                    with no explanation. */}
+                {awaitingTurnstile && !turnstileLoadFailed && (
+                  <p className="flex items-center justify-center gap-2 text-center text-xs font-bold text-[#087F78]">
+                    <span className="w-4 h-4 border-2 border-[#087F78] border-t-transparent rounded-full animate-spin" />
+                    <span>جارٍ التحقق من أنك لست روبوتًا، انتظر لحظة…</span>
+                  </p>
+                )}
                 <button
                   type="submit"
-                  disabled={submitting || Boolean(activeService?.isWalkInOnly)}
+                  disabled={submitting || Boolean(activeService?.isWalkInOnly) || awaitingTurnstile}
                   className={`w-full py-4 rounded-2xl text-white text-sm sm:text-base font-bold shadow-md transition-all flex items-center justify-center gap-2.5 ${
                     submitting
                       ? 'bg-[#066560] cursor-wait opacity-90'
                       : activeService?.isWalkInOnly
                         ? 'bg-slate-400 cursor-not-allowed opacity-80'
-                      : 'bg-[#087F78] hover:bg-[#066560] active:scale-[0.99] cursor-pointer shadow-teal-900/10 hover:shadow-lg'
+                        : awaitingTurnstile
+                          ? 'bg-[#087F78] cursor-not-allowed opacity-60'
+                          : 'bg-[#087F78] hover:bg-[#066560] active:scale-[0.99] cursor-pointer shadow-teal-900/10 hover:shadow-lg'
                   }`}
                 >
                   {submitting ? (

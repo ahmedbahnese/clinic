@@ -58,6 +58,17 @@ export interface TurnstileWidgetHandle {
  * resets itself (see lib/turnstileWidget.ts) and a fresh token arrives via
  * `callback` — a slow form-filler never has to press the checkbox again.
  *
+ * Widget mode (Cloudflare dashboard, NOT code): switched to
+ * NON-INTERACTIVE on 2026-12-04 19:17 EET (Ahmed approved) — the challenge
+ * now runs invisibly in the background and the token arrives via
+ * `callback`, with no checkbox to press or show state. `appearance:
+ * 'always'` below is ignored in non-interactive mode and is kept
+ * deliberately: it documents the intended fallback if the mode is ever
+ * switched back to Managed. Because there is no visible widget state any
+ * more, the submit guard in the forms (disabled submit + waiting message
+ * until the token arrives) is the ONLY signal the user gets — see
+ * lib/turnstileWidget.ts `isTurnstileConfigured`.
+ *
  * No npm dependency: the official Cloudflare script is loaded lazily and
  * only when a site key is configured, so there is no bundle or bandwidth
  * cost at all until the keys exist.
@@ -69,16 +80,20 @@ const TurnstileWidget = forwardRef<
     onExpire?: () => void;
     /** Stable action for this surface (validated server-side). */
     action?: string;
+    /** Called when the widget script fails to load (or loads without the
+     * API object), so the caller can explain the stuck state instead of
+     * leaving a permanently disabled submit with no explanation. */
+    onLoadError?: () => void;
   }
->(function TurnstileWidget({ onToken, onExpire, action }, ref) {
+>(function TurnstileWidget({ onToken, onExpire, action, onLoadError }, ref) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
-  const callbacksRef = useRef({ onToken, onExpire });
+  const callbacksRef = useRef({ onToken, onExpire, onLoadError });
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    callbacksRef.current = { onToken, onExpire };
-  }, [onToken, onExpire]);
+    callbacksRef.current = { onToken, onExpire, onLoadError };
+  }, [onToken, onExpire, onLoadError]);
 
   // Reset the rendered widget so Cloudflare issues a fresh token.
   // Guarded: safe to call before render, after removal, or on unmount.
@@ -101,7 +116,18 @@ const TurnstileWidget = forwardRef<
     let cancelled = false;
     loadTurnstileScript()
       .then(() => {
-        if (cancelled || !containerRef.current || !window.turnstile) return;
+        if (cancelled || !containerRef.current) return;
+        if (!window.turnstile) {
+          // Script loaded but the API object is missing: treat as a load
+          // failure (same as a script error) so the caller can explain
+          // the stuck state instead of waiting for a token that never comes.
+          console.warn('Turnstile script loaded but window.turnstile is missing');
+          if (!cancelled) {
+            setLoadFailed(true);
+            callbacksRef.current.onLoadError?.();
+          }
+          return;
+        }
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: SITE_KEY,
           ...(action ? { action } : {}),
@@ -125,7 +151,10 @@ const TurnstileWidget = forwardRef<
         // silently continue — the server requires a token once the site
         // key is configured, so a retry without a challenge would fail.
         console.warn('Turnstile failed to load; continuing without bot verification:', err);
-        if (!cancelled) setLoadFailed(true);
+        if (!cancelled) {
+          setLoadFailed(true);
+          callbacksRef.current.onLoadError?.();
+        }
       });
     return () => {
       cancelled = true;

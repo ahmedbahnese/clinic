@@ -33,6 +33,7 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
+import { isTurnstileConfigured } from '@/lib/turnstileWidget';
 import type { Appointment, AppointmentStatus } from '@/types';
 import { formatArabicDate } from '@/lib/rules';
 
@@ -51,6 +52,19 @@ function TrackContent() {
   // 'cancel-request'): a token minted for 'track' cannot verify a cancel.
   const [cancelTurnstileToken, setCancelTurnstileToken] = useState('');
   const cancelTurnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
+  // Submit guard (2026-12-04 19:13 EET: Ahmed submitted before the slow
+  // verification finished and got the 403 "complete the robot check"
+  // error): while Turnstile is configured and no token has arrived yet,
+  // each submit stays disabled and a waiting message is shown. The token
+  // arrives via the background check (widget is non-interactive since
+  // 2026-12-04 19:17 EET — no checkbox), so the waiting message is the
+  // only signal. On expiry the auto-reset clears the token and the guard
+  // re-engages until the fresh token arrives. When Turnstile is NOT
+  // configured the guard is off entirely and the forms submit as before.
+  const [turnstileLoadFailed, setTurnstileLoadFailed] = useState(false);
+  const [cancelTurnstileLoadFailed, setCancelTurnstileLoadFailed] = useState(false);
+  const awaitingTurnstile = isTurnstileConfigured() && !turnstileToken;
+  const awaitingCancelTurnstile = isTurnstileConfigured() && !cancelTurnstileToken;
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -79,6 +93,16 @@ function TrackContent() {
 
     if (!cleanPhone) {
       setErrorMessage('يرجى إدخال رقم الهاتف المسجل بالحجز');
+      return;
+    }
+
+    // Submit guard: the button is disabled while awaiting the token, but
+    // Enter-key submission bypasses a disabled button — so the handler
+    // also refuses to call the server without a token (when Turnstile is
+    // configured). The user sees a wait message instead of the 403
+    // "complete the robot check" error.
+    if (isTurnstileConfigured() && !turnstileToken) {
+      setErrorMessage('جارٍ التحقق من أنك لست روبوتًا، يرجى الانتظار لحظة ثم إعادة المحاولة.');
       return;
     }
 
@@ -172,6 +196,13 @@ function TrackContent() {
   async function handleConfirmCancel() {
     if (!cancellingAptId || !cancelPhoneInput.trim()) {
       alert('يرجى التأكد من إدخال رقم الهاتف المسجل بالحجز');
+      return;
+    }
+    // Submit guard (same as the lookup form): refuse without a token
+    // when Turnstile is configured, so the user waits instead of
+    // getting the 403 "complete the robot check" error.
+    if (isTurnstileConfigured() && !cancelTurnstileToken) {
+      alert('جارٍ التحقق من أنك لست روبوتًا، يرجى الانتظار لحظة ثم إعادة المحاولة.');
       return;
     }
     setIsCancelling(true);
@@ -364,11 +395,24 @@ function TrackContent() {
             action="track"
             onToken={setTurnstileToken}
             onExpire={() => setTurnstileToken('')}
+            onLoadError={() => setTurnstileLoadFailed(true)}
           />
+
+          {/* Submit guard: while the (invisible, non-interactive)
+              verification is still running, the button below is disabled
+              and this waiting state is the only signal. If the widget
+              script failed to load, TurnstileWidget shows its own error
+              instead — never a disabled button with no explanation. */}
+          {awaitingTurnstile && !turnstileLoadFailed && (
+            <p className="flex items-center justify-center gap-2 text-center text-xs font-bold text-[#087F78]">
+              <span className="w-4 h-4 border-2 border-[#087F78] border-t-transparent rounded-full animate-spin" />
+              <span>جارٍ التحقق من أنك لست روبوتًا، انتظر لحظة…</span>
+            </p>
+          )}
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || awaitingTurnstile}
             className="w-full py-3.5 rounded-2xl bg-[#087F78] hover:bg-[#066560] text-white text-xs sm:text-sm font-bold shadow-md hover:shadow-lg transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
           >
             {loading ? (
@@ -601,7 +645,16 @@ function TrackContent() {
               action="cancel-request"
               onToken={setCancelTurnstileToken}
               onExpire={() => setCancelTurnstileToken('')}
+              onLoadError={() => setCancelTurnstileLoadFailed(true)}
             />
+
+            {/* Submit guard — same as the lookup form above. */}
+            {awaitingCancelTurnstile && !cancelTurnstileLoadFailed && (
+              <p className="flex items-center justify-center gap-2 text-center text-xs font-bold text-[#087F78]">
+                <span className="w-4 h-4 border-2 border-[#087F78] border-t-transparent rounded-full animate-spin" />
+                <span>جارٍ التحقق من أنك لست روبوتًا، انتظر لحظة…</span>
+              </p>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
@@ -614,7 +667,7 @@ function TrackContent() {
               <button
                 type="button"
                 onClick={handleConfirmCancel}
-                disabled={isCancelling}
+                disabled={isCancelling || awaitingCancelTurnstile}
                 className="px-5 py-2 min-h-11 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-xs disabled:opacity-60 flex items-center gap-1.5"
               >
                 {isCancelling ? (
