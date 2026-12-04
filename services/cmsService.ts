@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   createAdminClient,
@@ -315,7 +316,16 @@ class CmsService {
     return createClient(url, anonKey);
   }
 
-  public async getPublishedContent(): Promise<CmsFullPayload> {
+  // Perf fix (2026-12-04): the homepage render called this twice per
+  // render — generateMetadata (app/page.tsx) and the page component —
+  // with no dedup, i.e. 8 Supabase round trips per render (settings +
+  // sections + navigation + clinics, x2). React cache() memoizes per
+  // request, so both calls in one render share a single set of 4
+  // queries. cache() is request-scoped, NOT cross-request: every new
+  // render (ISR revalidation, admin edit) re-fetches fresh data, so
+  // CMS freshness is unchanged. Other callers (manifest, /api/cms)
+  // run in their own requests and are unaffected.
+  public getPublishedContent = cache(async (): Promise<CmsFullPayload> => {
     if (isSupabaseConfigured()) {
       try {
         const supabase: any = this.getSupabaseClient();
@@ -373,7 +383,7 @@ class CmsService {
         .sort((a, b) => (a.display_order ?? 0) - (b.display_order ?? 0)),
       clinics: this.clinicsPresentation.filter((c) => c.is_featured_on_homepage && c.is_active),
     };
-  }
+  });
 
   public async getCmsDashboardData(userToken?: string): Promise<CmsFullPayload & { assets: MediaAsset[] }> {
     let assets: MediaAsset[] = [...PRECONFIGURED_MEDIA_ASSETS, ...this.customAssets];
