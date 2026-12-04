@@ -95,6 +95,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           appear sooner after first paint.
         */}
         <link rel="preconnect" href="https://xqgjggvydcheqpjmrmgq.supabase.co" />
+        {/*
+          The Turnstile challenge script + API live on
+          challenges.cloudflare.com; preconnect saves a DNS+TLS round trip
+          on 4G before the widget mounts on the booking/track pages.
+        */}
+        <link rel="preconnect" href="https://challenges.cloudflare.com" />
       </head>
       <body className={`${cairo.className} antialiased min-h-screen`}>
         <PwaRuntime />

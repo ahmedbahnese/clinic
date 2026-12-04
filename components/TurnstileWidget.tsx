@@ -1,6 +1,7 @@
 'use client';
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { handleTurnstileExpired } from '@/lib/turnstileWidget';
 
 declare global {
   interface Window {
@@ -34,6 +35,16 @@ export interface TurnstileWidgetHandle {
  * returned action to match, so a token from one surface cannot be reused
  * on another.
  *
+ * `appearance: 'interaction-only'` — the widget stays hidden unless
+ * Cloudflare actually requires visitor interaction (Cloudflare: "Most
+ * visitors will never see the widget"). Same managed protection and same
+ * server-side validation; only the presentation changes.
+ *
+ * Token expiry is handled silently: tokens expire after 300 s and
+ * `expired-callback` does not reset the widget, so on expiry the widget
+ * resets itself (see lib/turnstileWidget.ts) and a fresh token arrives via
+ * `callback` — a slow form-filler never has to press the checkbox again.
+ *
  * No npm dependency: the official Cloudflare script is loaded lazily and
  * only when a site key is configured, so there is no bundle or bandwidth
  * cost at all until the keys exist.
@@ -56,16 +67,20 @@ const TurnstileWidget = forwardRef<
     callbacksRef.current = { onToken, onExpire };
   }, [onToken, onExpire]);
 
-  useImperativeHandle(ref, () => ({
-    reset: () => {
-      if (widgetIdRef.current && window.turnstile) {
-        try {
-          window.turnstile.reset(widgetIdRef.current);
-        } catch {
-          // Ignore reset errors (e.g. widget already removed).
-        }
+  // Reset the rendered widget so Cloudflare issues a fresh token.
+  // Guarded: safe to call before render, after removal, or on unmount.
+  const resetWidget = () => {
+    if (widgetIdRef.current && window.turnstile) {
+      try {
+        window.turnstile.reset(widgetIdRef.current);
+      } catch {
+        // Ignore reset errors (e.g. widget already removed).
       }
-    },
+    }
+  };
+
+  useImperativeHandle(ref, () => ({
+    reset: resetWidget,
   }));
 
   useEffect(() => {
@@ -77,8 +92,16 @@ const TurnstileWidget = forwardRef<
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: SITE_KEY,
           ...(action ? { action } : {}),
+          // Hidden unless Cloudflare requires interaction (same managed
+          // protection — see header comment).
+          appearance: 'interaction-only',
           callback: (token: string) => callbacksRef.current.onToken(token),
-          'expired-callback': () => callbacksRef.current.onExpire?.(),
+          // Tokens expire after 300 s and expired-callback does not reset
+          // the widget: reset silently so a fresh token arrives via
+          // callback, then tell the caller the old token is gone.
+          'expired-callback': handleTurnstileExpired(resetWidget, () =>
+            callbacksRef.current.onExpire?.()
+          ),
           'error-callback': () => callbacksRef.current.onExpire?.(),
         });
       })
