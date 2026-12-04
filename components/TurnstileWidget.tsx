@@ -35,10 +35,23 @@ export interface TurnstileWidgetHandle {
  * returned action to match, so a token from one surface cannot be reused
  * on another.
  *
- * `appearance: 'interaction-only'` — the widget stays hidden unless
- * Cloudflare actually requires visitor interaction (Cloudflare: "Most
- * visitors will never see the widget"). Same managed protection and same
- * server-side validation; only the presentation changes.
+ * `appearance: 'always'` — the widget (checkbox) is ALWAYS visible from
+ * page load. This is deliberate, and it is the state that worked on
+ * 2026-12-04 10:14/10:48 EET (checkmark shown, booking went through).
+ * PR #35 briefly used `appearance: 'interaction-only'` (hidden unless
+ * Cloudflare requires interaction); on 2026-12-04 18:03 EET Ahmed reported
+ * booking DEAD on Android Chrome — the verification never appeared and no
+ * booking went through. Root cause, reproduced live: with
+ * interaction-only, when Cloudflare's managed-mode background challenge
+ * stalls (challenge iframe loads, background checks run ~2-5 s, then
+ * silence — no token, no checkbox, no error), the visitor has NO clickable
+ * affordance at all, and the submit — which is not disabled on an empty
+ * token — fails with a server 403 telling them to complete a verification
+ * they cannot see. With 'always' the checkbox is there from the start, so
+ * a stalled visitor can click it and complete the interactive challenge.
+ * Same managed protection and same server-side validation; only the
+ * presentation changes. Never go back to 'interaction-only' without a
+ * real-phone proof that a stalled visitor can still complete it.
  *
  * Token expiry is handled silently: tokens expire after 300 s and
  * `expired-callback` does not reset the widget, so on expiry the widget
@@ -92,9 +105,11 @@ const TurnstileWidget = forwardRef<
         widgetIdRef.current = window.turnstile.render(containerRef.current, {
           sitekey: SITE_KEY,
           ...(action ? { action } : {}),
-          // Hidden unless Cloudflare requires interaction (same managed
-          // protection — see header comment).
-          appearance: 'interaction-only',
+          // ALWAYS visible: the checkbox is shown from page load so a
+          // visitor can always complete the challenge by clicking it.
+          // interaction-only (PR #35) hid the widget and dead-ended booking
+          // when Cloudflare's background challenge stalled — see header.
+          appearance: 'always',
           callback: (token: string) => callbacksRef.current.onToken(token),
           // Tokens expire after 300 s and expired-callback does not reset
           // the widget: reset silently so a fresh token arrives via

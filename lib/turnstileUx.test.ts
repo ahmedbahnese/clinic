@@ -42,10 +42,14 @@ test('Turnstile UX 3: a failing reset still notifies the caller (no stale token 
 
 // --- Source-contract tests: the widget render options + preconnect ---
 
-test('Turnstile UX 4: widget renders with appearance interaction-only (hidden unless challenged)', () => {
+test('Turnstile UX 4: widget renders with appearance always (VISIBLE checkbox — regression: interaction-only dead-ended booking 2026-12-04)', () => {
   const widget = read('components/TurnstileWidget.tsx');
-  assert.match(widget, /appearance: 'interaction-only'/);
-  assert.doesNotMatch(widget, /appearance: 'always'/);
+  // Scoped to the render() call: 'interaction-only' still appears in
+  // comments explaining why it must not be used.
+  const renderBlock = widget.match(/window\.turnstile\.render\(containerRef\.current, \{[\s\S]*?\}\);/);
+  assert.ok(renderBlock, 'render call found');
+  assert.match(renderBlock[0], /appearance: 'always'/);
+  assert.doesNotMatch(renderBlock[0], /appearance: 'interaction-only'/);
 });
 
 test('Turnstile UX 5: expired-callback resets the widget via handleTurnstileExpired', () => {
