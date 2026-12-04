@@ -64,7 +64,7 @@ export const DEFAULT_WEBSITE_SETTINGS: WebsiteSettings = {
   meta_description:
     'منصة حجز المواعيد والاستعلام للعيادات الخارجية بمستشفى الأطفال التخصصي بالبحيرة — احجز موعدك بالاسم ورقم الهاتف فقط وتابع حالة حجزك وتعليمات الحضور.',
   og_image_url: '/logo-main.png',
-  canonical_url: 'https://albahira.elyoser.cloud',
+  canonical_url: 'https://www.bsch-clinic.com',
   hospital_website_url: 'https://albahira.elyoser.cloud',
   social_links: [
     { platform: 'facebook', label: 'فيسبوك المستشفى', url: 'https://facebook.com', is_active: false },
