@@ -20,12 +20,17 @@ const carousel = fs.readFileSync(path.join(root, 'components/AnnouncementCarouse
 // the photo still floated with 42-72px of empty space above and below it
 // (45.6px at 390px) — same region Ahmed circled. And the panel's dark
 // background showed as a solid green rectangle while images were loading.
-// This fix: the stage is measured from the VISIBLE centre card, so it hugs
-// the ACTIVE slide exactly, and carousel panels use a white background so
-// no green can ever show through. Details-modal ad fix (2026-12-03): the
-// modal had the same letterbox in a fixed 52vh box (screenshot IMG_9672),
-// so its panel is white and ratio-driven too now — see
-// lib/carouselModalAd.test.ts.
+// PR #20 fixed that by measuring the stage from the VISIBLE centre card,
+// so it hugged the ACTIVE slide exactly — but the stage height then changed
+// between slides (91px at 390px), so the dots row and the whole page below
+// jumped on every slide change (Ahmed 2026-12-04 17:46 EET). Fixed-stage
+// fix (2026-12-04, Ahmed: «ثبّت الارتفاع، والصور زي ما هي»): the stage is
+// now FIXED at the TALLEST slide's height, measured once from an off-screen
+// strip of eager-loaded cards at centre width — the page below never moves,
+// the shorter slide is vertically centred in the stage, and no image is
+// cropped or banded. Details-modal ad fix (2026-12-03): the modal had the
+// same letterbox in a fixed 52vh box (screenshot IMG_9672), so its panel is
+// white and ratio-driven too now — see lib/carouselModalAd.test.ts.
 
 // Live slides in the below_header slot (from /api/cms/content 2026-12-03):
 // entrance photo 1024x682 (ratio 1.501) and poster 860x860 (ratio 1.0).
@@ -47,26 +52,40 @@ function oldBandPx(viewport: number, slide: { w: number; h: number }) {
   const shownH = centreWidth(viewport) * (slide.h / slide.w);
   return Math.max(0, (cardH - shownH) / 2);
 }
-// New geometry: card hugs the image, stage hugs the ACTIVE card.
+// New geometry: card hugs the image, stage is FIXED at the tallest card.
 function newCardHeight(viewport: number, slide: { w: number; h: number }) {
   return centreWidth(viewport) * (slide.h / slide.w);
 }
+function fixedStageHeight(viewport: number) {
+  return Math.max(...SLIDES.map((s) => newCardHeight(viewport, s)));
+}
 
-test('Bands 1: no fixed height forces the cards — stage is measured from the visible centre card', () => {
+test('Bands 1: no fixed height forces the cards — stage is FIXED at the tallest slide, measured from an off-screen strip', () => {
   // cardClasses no longer takes a height class.
   assert.ok(carousel.includes('function cardClasses(item: DisplayAnnouncement)'), 'cardClasses must take only the item, no heightClass');
   assert.ok(!carousel.includes('cardClasses(item, heightClass)'), 'no card may be built with heightClass');
   assert.ok(!carousel.includes('${heightClass)}'), 'no button may interpolate heightClass');
-  // The stage height comes from measuring the visible centre card — NOT
-  // from a hidden strip (removed: its visibility:hidden images could never
-  // fire onLoadingComplete, leaving the stage stuck at the CMS fallback).
+  // The stage height comes from measuring a strip of ALL slides at centre
+  // width — NOT from the active card (PR #20 mechanism, superseded
+  // 2026-12-04: it made the stage height change between slides, so the
+  // dots and the page below jumped on every slide change).
   assert.ok(carousel.includes('stageHeight'), 'stage must use a measured stageHeight state');
   assert.ok(carousel.includes('style={stageHeight !== null ? { height: stageHeight } : undefined}'), 'stage must apply the measured height as inline style');
   assert.ok(carousel.includes('transition-[height]'), 'stage height changes must animate, not jump');
-  assert.ok(carousel.includes('centreRef'), 'the visible centre card must be reachable via a ref for measurement');
-  assert.ok(carousel.includes('centreRef.current'), 'measurement must read the centre card');
-  assert.ok(carousel.includes('offsetHeight'), 'measurement must read the rendered card height');
-  assert.ok(!carousel.includes('data-measure-card'), 'no hidden measuring strip may remain');
+  assert.ok(carousel.includes('stripRef'), 'the measuring strip must be reachable via a ref');
+  assert.ok(carousel.includes('measureStrip'), 'the stage must be measured from the strip');
+  assert.ok(carousel.includes('offsetHeight'), 'measurement must read the rendered card heights');
+  assert.ok(!carousel.includes('centreRef'), 'no visible-centre-card measurement may remain');
+  assert.ok(!carousel.includes('measureStage'), 'no active-slide measurement may remain');
+  // The strip is PR #19's idea done right: positioned off-screen but
+  // visibility:visible with eager images, so every image loads and
+  // reports — NOT a visibility:hidden subtree, where lazy images could
+  // never fire onLoadingComplete and leave the stage stuck at the CMS
+  // fallback.
+  assert.ok(carousel.includes('left-[-10000px]'), 'the strip must be positioned off-screen');
+  assert.ok(!carousel.includes('visibility:hidden'), 'the strip must not be visibility:hidden');
+  assert.ok(carousel.includes("loading={eager ? 'eager' : undefined}"), 'strip images must load eagerly');
+  assert.ok(!carousel.includes('data-measure-card'), 'no PR #19 strip markers may remain');
   assert.ok(!carousel.includes('measureRef'), 'no strip ref may remain');
   assert.ok(!carousel.includes('data-ratio-loaded'), 'no strip readiness flag may remain');
 });
@@ -107,27 +126,36 @@ test('Bands 3: old geometry reproduces the screenshot bands; new geometry has ze
       // The fix: the card height IS the image height, so band = 0 exactly.
       assert.ok(Math.abs(cardH - centreWidth(viewport) * (slide.h / slide.w)) < 0.001, `card height must equal image height for ${slide.name} at ${viewport}px`);
     }
-    // Stage = ACTIVE card height (not the tallest): zero empty space above
-    // or below the photo on either slide, before or after clicking.
+    // Stage = TALLEST card height (fixed): zero empty space inside the
+    // cards on either slide, before or after clicking — and the stage
+    // never changes height when the slide changes, so the dots and the
+    // page below never move. The shorter slide is vertically centred in
+    // the fixed stage (see lib/carouselStageFixed.test.ts).
     for (const slide of SLIDES) {
-      const stage = newCardHeight(viewport, slide);
-      assert.ok(Math.abs(stage - newCardHeight(viewport, slide)) < 0.001, `stage with ${slide.name} active at ${viewport}px must equal its card height`);
+      const stage = fixedStageHeight(viewport);
+      assert.ok(Math.abs(stage - Math.max(...SLIDES.map((s) => newCardHeight(viewport, s)))) < 0.001, `stage at ${viewport}px must equal the tallest card height`);
       const sideH = sideWidth(viewport) * (slide.h / slide.w) * 0.84;
-      assert.ok(sideH <= stage + 0.001, `side card for ${slide.name} must fit the active stage at ${viewport}px`);
+      assert.ok(sideH <= stage + 0.001, `side card for ${slide.name} must fit the fixed stage at ${viewport}px`);
     }
   }
 });
 
-test('Bands 4: stage re-measures on image load, resize, font load, slide change and list change', () => {
-  // Re-measurement triggers: image load, resize, font load, slide list change.
-  assert.ok(carousel.includes('handleMediaReady'), 'image load must trigger a re-measure');
+test('Bands 4: stage re-measures on strip ready, resize, font load and list change — never on slide change', () => {
+  // Re-measurement triggers: every strip image reporting its ratio, resize,
+  // font load, slide list change. Slide changes (activeIndex) must NOT
+  // re-measure — the stage is fixed (2026-12-04), so a slide change cannot
+  // move the stage, the dots, or the page below.
+  assert.ok(carousel.includes('handleStripReady'), 'strip image load must trigger a re-measure');
   assert.ok(carousel.includes("addEventListener('resize'"), 'resize must trigger a re-measure');
   assert.ok(carousel.includes('document.fonts.ready'), 'font load must trigger a re-measure');
-  assert.ok(carousel.includes('[measureStage, mediaTick, announcements, activeIndex]'), 'slide changes and list changes must trigger a re-measure');
-  // No readiness gate anymore: the visible centre card is measured
-  // directly, so there is nothing to wait for.
-  assert.ok(!carousel.includes("querySelector('[data-ratio-loaded"), 'no strip readiness gate may remain');
-  assert.ok(!carousel.includes('if (!ready) return;'), 'no strip readiness gate may remain');
+  assert.ok(carousel.includes('[measureStrip, stripTick, announcements]'), 'list changes must trigger a re-measure');
+  assert.ok(!carousel.includes('[measureStrip, stripTick, announcements, activeIndex]'), 'slide changes must never trigger a re-measure');
+  // The strip readiness gate is back, done right: the stage only takes the
+  // strip max once every slide has reported — unlike PR #19's gate, it
+  // cannot get stuck, because the strip images are eager and visible.
+  assert.ok(carousel.includes('announcements.every((item) => reportedRef.current.has(item.id))'), 'the strip max must wait for every slide to report');
+  assert.ok(!carousel.includes("querySelector('[data-ratio-loaded"), 'no PR #19 strip readiness gate may remain');
+  assert.ok(!carousel.includes('if (!ready) return;'), 'no PR #19 strip readiness gate may remain');
 });
 
 test('Bands 5: side peeks and autoplay are untouched; the modal image area changed on purpose (modal-ad fix)', () => {
