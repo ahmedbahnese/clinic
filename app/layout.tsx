@@ -4,6 +4,7 @@ import Script from 'next/script';
 import { PwaRuntime } from '@/components/PwaRuntime';
 import { PwaInstallPrompt } from '@/components/PwaInstallPrompt';
 import { iosStartupImages, PWA_EARLY_BACKGROUND_CSS } from '@/lib/pwaLaunch';
+import { resolveSiteUrl } from '@/lib/siteUrl';
 import './globals.css';
 
 const cairo = Cairo({
@@ -31,7 +32,11 @@ export const metadata: Metadata = {
     // blank canvas (black on a dark-mode device) while the web view boots.
     startupImage: iosStartupImages(),
   },
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || 'https://bsch-clinic.com'),
+  // metadataBase resolves every relative metadata URL (Open Graph
+  // images, canonical) — it must be the www canonical Google selected,
+  // never the apex. resolveSiteUrl() rewrites an apex value from the
+  // env var to www; any other host passes through.
+  metadataBase: new URL(resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL)),
   title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
   description: 'منصة حجز المواعيد والاستعلام للعيادات الخارجية بمستشفى الأطفال التخصصي بالبحيرة — احجز موعدك بالاسم ورقم الهاتف فقط وتابع حالة حجزك وتعليمات الحضور.',
   icons: {

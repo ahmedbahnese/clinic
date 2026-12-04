@@ -1,6 +1,9 @@
 import type { MetadataRoute } from 'next';
+import { resolveSiteUrl } from '@/lib/siteUrl';
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://bsch-clinic.com';
+// The Sitemap line must point at the www sitemap: Google selected the
+// www URL as canonical and the apex redirects to www.
+const SITE_URL = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL);
 
 export default function robots(): MetadataRoute.Robots {
   return {

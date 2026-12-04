@@ -2,6 +2,8 @@ import React from 'react';
 import type { Metadata } from 'next';
 import type { NoticeBarDisplayConfig } from '@/types/cms';
 import { cmsService } from '@/services/cmsService';
+import { resolveSiteUrl } from '@/lib/siteUrl';
+import { buildHospitalJsonLd } from '@/lib/hospitalSchema';
 import { NoticeBar } from '@/components/NoticeBar';
 import AnnouncementCarousel from '@/components/AnnouncementCarousel';
 import { SiteHeader } from '@/components/SiteHeader';
@@ -50,7 +52,10 @@ export async function generateMetadata(): Promise<Metadata> {
       images: [settings.og_image_url || '/logo-main.png'],
     },
     alternates: {
-      canonical: settings.canonical_url,
+      // The CMS canonical_url is the apex https://bsch-clinic.com, but
+      // Google selected the www URL as canonical and the apex redirects
+      // to www — declare www so crawlers see one consistent address.
+      canonical: resolveSiteUrl(settings.canonical_url),
     },
   };
 }
@@ -69,6 +74,13 @@ export default async function HomePage() {
       dir="rtl"
       className="flex flex-col min-h-screen bg-[#F6F9FB] selection:bg-[#087F78] selection:text-white font-sans antialiased"
     >
+      {/*
+        Structured data (schema.org Hospital + its six clinics) so
+        Google and AI systems can identify the hospital and answer
+        about it. Built from verified repo facts only — no address, no
+        phone number (the hospital publishes neither on this website).
+      */}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(buildHospitalJsonLd()) }} />
       {/* Urgent notice is intentionally separate from the announcement carousel. */}
       <NoticeBar config={settings.notice_bar} />
       {renderAnnouncementAt('top')}
