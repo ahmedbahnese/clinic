@@ -6,6 +6,21 @@
  */
 
 /**
+ * Whether the Turnstile widget is configured for this build (the public
+ * site key is baked into the client bundle at build time).
+ *
+ * The submit guard in the booking / track / cancel forms uses this: when
+ * the key is configured the server requires a token, so the submit must
+ * stay disabled until one arrives; when it is NOT configured the widget
+ * renders nothing, no token is ever produced, the server gate is off, and
+ * the forms must submit exactly as before (never trap the user behind a
+ * verification that does not exist).
+ */
+export function isTurnstileConfigured(): boolean {
+  return Boolean(process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY);
+}
+
+/**
  * Build the widget's expired-callback.
  *
  * Cloudflare tokens are single-use and expire after 300 s (five minutes),
