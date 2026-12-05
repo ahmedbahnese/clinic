@@ -49,7 +49,20 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: {
       title: settings.meta_title,
       description: settings.meta_description,
-      images: [settings.og_image_url || '/logo-main.png'],
+      // Open Graph completion (2026-12-05, Ahmed approved): the CMS og
+      // image is 1200×630 (og-image-1200x630.jpg). If it ever changes
+      // size, update width/height below — the Sharing Debugger and
+      // WhatsApp trust the declared numbers.
+      url: resolveSiteUrl(settings.canonical_url),
+      type: 'website',
+      images: [
+        {
+          url: settings.og_image_url || '/logo-main.png',
+          width: 1200,
+          height: 630,
+          alt: settings.meta_title,
+        },
+      ],
     },
     alternates: {
       // The CMS canonical_url is the apex https://bsch-clinic.com, but
