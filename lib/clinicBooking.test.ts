@@ -6,6 +6,7 @@ import {
   getLatestClinicBookingDate,
   getClinicInstructionLines,
   isBeforeClinicBookingStartDate,
+  splitInstructionLines,
 } from './clinicBooking.ts';
 
 const PLATFORM_START = '2026-12-14';
@@ -72,4 +73,67 @@ test('The 5-years-and-older service omits only the first instruction and keeps o
   assert.deepEqual(getClinicInstructionLines(instructions, true), instructions.split('\n').slice(1));
   assert.deepEqual(getClinicInstructionLines(instructions, false), instructions.split('\n'));
   assert.match(getClinicInstructionLines(instructions, true)[4], /كلورال هيدرات 10%/);
+});
+
+test('splitInstructionLines splits on single and double newlines and drops empty lines', () => {
+  assert.deepEqual(
+    splitInstructionLines('1. الحضور الساعة 8:30.\n\n2. خلو الطفل من البرد.\n\n\n3. إيقاظ الطفل مبكرًا.'),
+    ['1. الحضور الساعة 8:30.', '2. خلو الطفل من البرد.', '3. إيقاظ الطفل مبكرًا.']
+  );
+  assert.deepEqual(
+    splitInstructionLines('  1. أول بند.\n2. ثاني بند.  \n'),
+    ['1. أول بند.', '2. ثاني بند.']
+  );
+});
+
+test('splitInstructionLines splits flat numbered text into separate items', () => {
+  // The audiology ABR service lost its line breaks in a CMS edit: the items
+  // arrive concatenated ("...سنوات.2. ...") and must still render vertically.
+  assert.deepEqual(
+    splitInstructionLines('1. يشترط أن يكون العمر أكبر من 3 شهور ونصف. 2. يجب التأكد من عدم وجود كحة. 3. ليلة الاختبار: نوم الطفل الساعة 12 مساءً.'),
+    [
+      '1. يشترط أن يكون العمر أكبر من 3 شهور ونصف.',
+      '2. يجب التأكد من عدم وجود كحة.',
+      '3. ليلة الاختبار: نوم الطفل الساعة 12 مساءً.',
+    ]
+  );
+  assert.deepEqual(
+    splitInstructionLines('1) أول بند. 2) ثاني بند.'),
+    ['1) أول بند.', '2) ثاني بند.']
+  );
+});
+
+test('splitInstructionLines leaves a single unnumbered sentence unchanged', () => {
+  assert.deepEqual(
+    splitInstructionLines('الحضور الساعة 8:30 صباحًا أمام عيادة القلب بالدور الرابع.'),
+    ['الحضور الساعة 8:30 صباحًا أمام عيادة القلب بالدور الرابع.']
+  );
+  assert.deepEqual(splitInstructionLines(''), []);
+});
+
+test('splitInstructionLines never splits on times, ages or percentages', () => {
+  const flat = '1. الحضور الساعة 8:30 صباحًا. 2. إيقاظ الطفل الساعة 12 مساءً. 3. إحضار كلورال هيدرات 10% إذا قرر الطبيب.';
+  assert.deepEqual(splitInstructionLines(flat), [
+    '1. الحضور الساعة 8:30 صباحًا.',
+    '2. إيقاظ الطفل الساعة 12 مساءً.',
+    '3. إحضار كلورال هيدرات 10% إذا قرر الطبيب.',
+  ]);
+  // No numbered markers at all: times and percentages stay inside one line.
+  assert.deepEqual(
+    splitInstructionLines('الحضور الساعة 8:30 صباحًا وإحضار كلورال هيدرات 10% للأطفال من 6 شهور حتى 3 سنوات.'),
+    ['الحضور الساعة 8:30 صباحًا وإحضار كلورال هيدرات 10% للأطفال من 6 شهور حتى 3 سنوات.']
+  );
+});
+
+test('getClinicInstructionLines hides the first age rule in flat numbered text too', () => {
+  const flat = '1. شرط العمر أكبر من 3 شهور. 2. خلو الطفل من البرد. 3. التحضير ليلة الاختبار.';
+  assert.deepEqual(getClinicInstructionLines(flat, true), [
+    '2. خلو الطفل من البرد.',
+    '3. التحضير ليلة الاختبار.',
+  ]);
+  assert.deepEqual(getClinicInstructionLines(flat, false), [
+    '1. شرط العمر أكبر من 3 شهور.',
+    '2. خلو الطفل من البرد.',
+    '3. التحضير ليلة الاختبار.',
+  ]);
 });

@@ -69,11 +69,33 @@ export function formatClinicBookingStartDate(date?: string): string {
   return `${day}/${month}/${year}`;
 }
 
+/**
+ * Split preparation/instruction text into one line per item, so the booking
+ * page always shows the items stacked vertically (one under the other).
+ * Newlines are the normal separator. A flat text whose numbered items lost
+ * their line breaks (e.g. after a CMS edit) is split on the numbered markers
+ * as a fallback. Only a digit followed by "." or ")" plus a space starts a
+ * new item, so times ("8:30"), ages ("3 شهور", "5 سنوات") and percentages
+ * ("10%") never split.
+ */
+export function splitInstructionLines(text: string): string[] {
+  if (!text) return [];
+  const lines = text
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length !== 1) return lines;
+  // Single flat line: split before each numbered marker ("1. ", "2) ", ...).
+  const parts = lines[0]
+    .split(/(?=\d+[.)]\s)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts : lines;
+}
+
 /** Keep the source order and numbering while hiding only the first age rule. */
 export function getClinicInstructionLines(instructions: string, hideFirstAgeRule = false): string[] {
-  return instructions
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .filter((line) => !(hideFirstAgeRule && /^1[.)]\s*/.test(line)));
+  return splitInstructionLines(instructions).filter(
+    (line) => !(hideFirstAgeRule && /^1[.)]\s*/.test(line))
+  );
 }

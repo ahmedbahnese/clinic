@@ -49,7 +49,7 @@ import {
   getTodayCairoDateString,
   BOOKING_START_DATE,
 } from '@/lib/rules';
-import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isExtendedBookingService } from '@/lib/clinicBooking';
+import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isExtendedBookingService, splitInstructionLines } from '@/lib/clinicBooking';
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment } from '@/types';
 
 // ============================================================================
@@ -1003,17 +1003,11 @@ function NewAppointmentForm() {
                           {activeClinic.instructions && (
                             <div>
                               <span className="font-bold text-slate-700 block mb-0.5 text-2xs sm:text-xs">إرشادات الحضور للعيادة:</span>
-                              {isAudiology ? (
-                                <div className="space-y-1 text-slate-600 leading-relaxed font-medium text-xs">
-                                  {getClinicInstructionLines(activeClinic.instructions, isAudiologyFivePlusService).map((line, idx) => (
-                                    <p key={idx}>{renderAudiologyInstruction(line)}</p>
-                                  ))}
-                                </div>
-                              ) : (
-                                <p className="text-slate-600 leading-relaxed font-medium text-xs">
-                                  {activeClinic.instructions}
-                                </p>
-                              )}
+                              <div className="space-y-1 text-slate-600 leading-relaxed font-medium text-xs">
+                                {getClinicInstructionLines(activeClinic.instructions, isAudiologyFivePlusService).map((line, idx) => (
+                                  <p key={idx}>{isAudiology ? renderAudiologyInstruction(line) : line}</p>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1046,9 +1040,11 @@ function NewAppointmentForm() {
                           {activeService.instructions && (
                             <div>
                               <span className="font-bold text-[#124E4A] block mb-0.5 text-2xs sm:text-xs">تعليمات وإرشادات الخدمة:</span>
-                              <p className="text-teal-950/90 leading-relaxed font-medium text-xs">
-                                {activeService.instructions}
-                              </p>
+                              <div className="space-y-1 text-teal-950/90 leading-relaxed font-medium text-xs">
+                                {splitInstructionLines(activeService.instructions).map((line, idx) => (
+                                  <p key={idx}>{line}</p>
+                                ))}
+                              </div>
                             </div>
                           )}
                         </div>
