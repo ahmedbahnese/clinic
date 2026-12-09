@@ -8,16 +8,25 @@
 - [Book an appointment](https://www.bsch-clinic.com/appointments/new): book a children's clinic appointment
 - [Track a booking](https://www.bsch-clinic.com/appointments/track): check a booking's status and visit instructions
 
+## Clinic pages
+
+- [عيادة الإيكو](https://www.bsch-clinic.com/clinics/echo): فحص الإيكو للأطفال حسب تحويل وتقييم عيادة القلب.
+- [عيادة الأسنان](https://www.bsch-clinic.com/clinics/dentistry): خدمات خلع وحشو أسنان الأطفال.
+- [عيادة النفسية والعصبية](https://www.bsch-clinic.com/clinics/neuro): تقييم ومتابعة الحالات النفسية والعصبية وتأخر التطور والكلام.
+- [عيادة الجهاز الهضمي](https://www.bsch-clinic.com/clinics/gi): كشف ومتابعة حالات الجهاز الهضمي والكبد للأطفال.
+- [عيادة التغذية](https://www.bsch-clinic.com/clinics/nutrition): متابعة التغذية والنمو وحالات سوء التغذية والنحافة والسمنة للأطفال.
+- [عيادة السمعيات](https://www.bsch-clinic.com/clinics/audiology): خدمات رسم السمع الإلكتروني وفحوصات ضغط الأذن وحالات مبادرة السمع.
+
 ## Clinics (العيادات)
 
 All clinics work 08:30–14:00. Online booking opens from 14 December 2026.
 
-- عيادة الإيكو والموجات الصوتية (Echocardiography Unit): فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال. — Saturday to Thursday.
-- عيادة طب أسنان الأطفال (Pediatric Dentistry): فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر. — Saturday to Thursday.
+- عيادة الإيكو (Echocardiography Unit): فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال. — Saturday to Thursday.
+- عيادة الأسنان (Pediatric Dentistry): فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر. — Saturday to Thursday.
 - عيادة النفسية والعصبية (Pediatric Neurology): متابعة نوبات الصرع والتشنجات، تأخر التطور الحركي، وفرط الحركة وتشتت الانتباه. — Saturday only.
 - عيادة الجهاز الهضمي (Gastroenterology & Hepatology): علاج حساسية القمح، الارتجاع المريئي، اضطرابات الهضم والتهابات المعدة والأمعاء. — Tuesday and Saturday.
-- عيادة التغذية ومتابعة النمو (Clinical Nutrition): تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن. — Sunday, Wednesday and Thursday.
-- عيادة السمعيات وتخطيط السمع (Audiology Clinic): المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة. — Saturday to Thursday. First bookable date: 22 February 2027.
+- عيادة التغذية (Clinical Nutrition): تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن. — Sunday, Wednesday and Thursday.
+- عيادة السمعيات (Audiology Clinic): المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة. — Saturday to Thursday. First bookable date: 22 February 2027.
 
 ## Booking rules
 
