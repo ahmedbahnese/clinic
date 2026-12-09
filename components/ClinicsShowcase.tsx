@@ -70,7 +70,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
   const defaultClinics = [
     {
       id: 'echo',
-      name: 'عيادة الإيكو والموجات الصوتية',
+      name: 'عيادة الإيكو',
       english_title: 'Echocardiography Unit',
       description: 'فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال.',
       accent_color: '#0284C7',
@@ -79,7 +79,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
     },
     {
       id: 'dentistry',
-      name: 'عيادة طب أسنان الأطفال',
+      name: 'عيادة الأسنان',
       english_title: 'Pediatric Dentistry',
       description: 'فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر.',
       accent_color: '#0D9488',
@@ -106,7 +106,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
     },
     {
       id: 'nutrition',
-      name: 'عيادة التغذية ومتابعة النمو',
+      name: 'عيادة التغذية',
       english_title: 'Clinical Nutrition',
       description: 'تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن.',
       accent_color: '#16A34A',
@@ -115,7 +115,7 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
     },
     {
       id: 'audiology',
-      name: 'عيادة السمعيات وتخطيط السمع',
+      name: 'عيادة السمعيات',
       english_title: 'Audiology Clinic',
       description: 'المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة.',
       accent_color: '#2563EB',
