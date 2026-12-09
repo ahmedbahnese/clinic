@@ -233,7 +233,7 @@ export default function StaffDashboardPage() {
     clinicRemaining: number;
     isClosed: boolean;
     closureReason?: string;
-    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[];
+    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean; hasExceptionOnDate: boolean }[];
   } | null>(null);
   const [loadingTransferAvailability, setLoadingTransferAvailability] = useState(false);
 
@@ -977,11 +977,15 @@ export default function StaffDashboardPage() {
       alert('لا يوجد تغيير — اختر خدمة أو يومًا مختلفًا');
       return;
     }
-    if (transferAvailability && (transferAvailability.isClosed || transferAvailability.clinicRemaining <= 0)) {
+    const selectedAvailabilityService = transferAvailability?.services.find((s) => s.id === transferServiceId);
+    // Exception rule (Ahmed 2026-12-09): on a service exception date the
+    // exception capacity is the ONLY limit — the clinic-cap gate does not
+    // apply to a transfer into that service that day.
+    const targetServiceHasException = Boolean(selectedAvailabilityService?.hasExceptionOnDate);
+    if (transferAvailability && (transferAvailability.isClosed || (transferAvailability.clinicRemaining <= 0 && !targetServiceHasException))) {
       alert('عفواً، سعة العيادة المحول إليها مكتملة في هذا اليوم');
       return;
     }
-    const selectedAvailabilityService = transferAvailability?.services.find((s) => s.id === transferServiceId);
     if (selectedAvailabilityService && selectedAvailabilityService.remaining <= 0) {
       alert(`عفواً، اكتملت السعة اليومية لخدمة "${selectedAvailabilityService.name}" في هذا اليوم`);
       return;
@@ -3889,7 +3893,8 @@ export default function StaffDashboardPage() {
                         </div>
                       ) : null;
                     })()}
-                    {(transferAvailability.clinicRemaining <= 0 ||
+                    {((transferAvailability.clinicRemaining <= 0 &&
+                      !transferAvailability.services.find((s) => s.id === transferServiceId)?.hasExceptionOnDate) ||
                       (transferAvailability.services.find((s) => s.id === transferServiceId)?.remaining ?? 1) <= 0) && (
                       <div className="text-red-700 font-bold">السعة مكتملة في هذا اليوم — اختر يومًا آخر أو خدمة أخرى.</div>
                     )}
@@ -3928,7 +3933,8 @@ export default function StaffDashboardPage() {
                     transferServiceId === transferApt.serviceId &&
                     transferDate === transferApt.appointmentDate) ||
                   Boolean(transferAvailability?.isClosed) ||
-                  (transferAvailability?.clinicRemaining ?? 1) <= 0 ||
+                  ((transferAvailability?.clinicRemaining ?? 1) <= 0 &&
+                    !transferAvailability?.services.find((s) => s.id === transferServiceId)?.hasExceptionOnDate) ||
                   (transferAvailability?.services.find((s) => s.id === transferServiceId)?.remaining ?? 1) <= 0
                 }
                 onClick={handleConfirmTransfer}
