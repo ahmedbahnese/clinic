@@ -101,12 +101,12 @@ test('SEO 8: llms.txt names the hospital and links the three www pages', () => {
 
 test('SEO 9: llms.txt lists all six clinics with their verified schedules', () => {
   const expected = [
-    'عيادة الإيكو والموجات الصوتية',
-    'عيادة طب أسنان الأطفال',
+    'عيادة الإيكو',
+    'عيادة الأسنان',
     'عيادة النفسية والعصبية',
     'عيادة الجهاز الهضمي',
-    'عيادة التغذية ومتابعة النمو',
-    'عيادة السمعيات وتخطيط السمع',
+    'عيادة التغذية',
+    'عيادة السمعيات',
   ];
   for (const name of expected) assert.ok(LLMS.includes(name), `llms.txt must list ${name}`);
   assert.ok(LLMS.includes('14 December 2026'), 'llms.txt must state the booking start date');

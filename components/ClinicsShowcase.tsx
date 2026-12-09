@@ -224,9 +224,11 @@ export function ClinicsShowcase({ clinics }: ClinicsShowcaseProps) {
                   </span>
                 </div>
 
-                {/* Title & English Subtitle */}
+                {/* Title & English Subtitle — the title links to the clinic's own page */}
                 <h3 className="text-base sm:text-lg font-bold text-[#124E4A] group-hover:text-[#087F78] transition-colors leading-snug">
-                  {clinic.name}
+                  <Link href={`/clinics/${clinic.id}`} title={`تعرف على ${clinic.name}`}>
+                    {clinic.name}
+                  </Link>
                 </h3>
                 {clinic.english_title && (
                   <span className="block text-[11px] font-mono font-semibold text-[#5A6B82] mt-0.5 tracking-wide">

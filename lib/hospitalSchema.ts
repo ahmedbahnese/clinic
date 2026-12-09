@@ -41,14 +41,14 @@ export interface HospitalClinicSchema {
 export const HOSPITAL_CLINICS: HospitalClinicSchema[] = [
   {
     id: 'echo',
-    nameAr: 'عيادة الإيكو والموجات الصوتية',
+    nameAr: 'عيادة الإيكو',
     nameEn: 'Echocardiography Unit',
     description: 'فحص السونار والإيكو الدقيق على القلب لحديثي الولادة والأطفال.',
     days: ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'],
   },
   {
     id: 'dentistry',
-    nameAr: 'عيادة طب أسنان الأطفال',
+    nameAr: 'عيادة الأسنان',
     nameEn: 'Pediatric Dentistry',
     description: 'فحص وعلاج تسوس الأسنان، الحشو الوقائي، علاج العصب، وتقويم الأسنان المبكر.',
     days: ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'],
@@ -69,14 +69,14 @@ export const HOSPITAL_CLINICS: HospitalClinicSchema[] = [
   },
   {
     id: 'nutrition',
-    nameAr: 'عيادة التغذية ومتابعة النمو',
+    nameAr: 'عيادة التغذية',
     nameEn: 'Clinical Nutrition',
     description: 'تقييم ومتابعة منحنيات النمو، علاج سوء التغذية، وحساسية وبروتينات اللبن.',
     days: ['Sunday', 'Wednesday', 'Thursday'],
   },
   {
     id: 'audiology',
-    nameAr: 'عيادة السمعيات وتخطيط السمع',
+    nameAr: 'عيادة السمعيات',
     nameEn: 'Audiology Clinic',
     description: 'المسح السمعي لحديثي الولادة، قياس ضغط الأذن، وتأهيل ضعف السمع وزراعة القوقعة.',
     days: ['Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday'],
