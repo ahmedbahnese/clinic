@@ -50,6 +50,11 @@ import {
   BOOKING_START_DATE,
 } from '@/lib/rules';
 import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isExtendedBookingService, splitInstructionLines } from '@/lib/clinicBooking';
+import {
+  filterFullDates,
+  getDateCapacities,
+  type AvailabilityRangeCounts,
+} from '@/lib/bookingAvailability';
 import type { Clinic, ClinicService, ClinicScheduleException, Appointment } from '@/types';
 
 // ============================================================================
@@ -321,8 +326,85 @@ function NewAppointmentForm() {
     };
   }, [selectedClinicId]);
 
+  // Service exception dates (single exceptionDate or the exceptions list),
+  // hoisted so both the date list and the availability-counts fetch use it.
+  const serviceExceptions = useMemo(() => {
+    if (activeService?.exceptions?.length) return activeService.exceptions;
+    if (activeService?.exceptionDate) {
+      return [
+        {
+          serviceId: activeService.id,
+          exceptionDate: activeService.exceptionDate,
+          exceptionCapacity: activeService.exceptionCapacity,
+        },
+      ];
+    }
+    return [];
+  }, [activeService]);
+
+  const hasExtendedBooking = isExtendedBookingService(
+    activeClinic?.id,
+    activeService?.id,
+    activeService?.isWalkInOnly
+  );
+
+  // Live booking counts for the visible date window, so fully-booked days
+  // disappear from the dropdown (Ahmed 2026-12-09). Fetched fresh on every
+  // clinic/service change — and every minute while the page is open, so a
+  // day freed by an approved cancellation reappears without a reload. The
+  // fetch uses cache: 'no-store' and the endpoint answers no-store, so no
+  // long-lived cache ever keeps a freed day hidden. While loading — or if
+  // the fetch fails — the counts stay null and every date shows
+  // (fail-open); the atomic RPC still enforces capacity at submit.
+  const [availabilityCounts, setAvailabilityCounts] = useState<AvailabilityRangeCounts | null>(null);
+  const availabilityKeyRef = useRef('');
+  useEffect(() => {
+    let active = true;
+    if (!selectedClinicId) return;
+    const key = `${selectedClinicId}:${selectedServiceId || ''}`;
+    if (availabilityKeyRef.current !== key) {
+      // New clinic/service: drop the old counts so a stale full-day filter
+      // never hides days of the new selection while the fresh fetch runs.
+      availabilityKeyRef.current = key;
+      setAvailabilityCounts(null);
+    }
+    const rangeDates = getClinicBookingDateRange(
+      bookingToday,
+      BOOKING_START_DATE,
+      activeClinic?.bookingStartDate,
+      180
+    );
+    let from = rangeDates[0];
+    let to = rangeDates.at(-1);
+    const earliestAllowedDate = activeClinic?.bookingStartDate || BOOKING_START_DATE;
+    for (const exception of serviceExceptions) {
+      if (exception.exceptionDate < earliestAllowedDate) continue;
+      if (!from || exception.exceptionDate < from) from = exception.exceptionDate;
+      if (!to || exception.exceptionDate > to) to = exception.exceptionDate;
+    }
+    if (!from || !to) return;
+    async function loadAvailability() {
+      try {
+        const res = await fetch(
+          `/api/clinics/${selectedClinicId}/availability-range?from=${from}&to=${to}`,
+          { cache: 'no-store' }
+        );
+        const data = await res.json();
+        if (active && data.success && data.days) {
+          setAvailabilityCounts(data.days as AvailabilityRangeCounts);
+        }
+      } catch (err) {
+        console.warn('Could not fetch booking availability counts:', err);
+      }
+    }
+    loadAvailability();
+    return () => {
+      active = false;
+    };
+  }, [selectedClinicId, selectedServiceId, bookingToday, activeClinic?.bookingStartDate, serviceExceptions]);
+
   // Calculate upcoming valid dates constrained by clinic operating days & exceptions
-  const availableDates = useMemo(() => {
+  const candidateDates = useMemo(() => {
     if (!activeClinic) return [];
 
     const dates: {
@@ -331,9 +413,10 @@ function NewAppointmentForm() {
       dayOfWeekName: string;
       isException: boolean;
       maxCapacity: number;
+      clinicCapacity: number;
+      serviceCapacity: number;
     }[] = [];
-    const hasExtendedBooking = isExtendedBookingService(activeClinic.id, activeService?.id, activeService?.isWalkInOnly);
-    const candidateDates = getClinicBookingDateRange(
+    const rangeDates = getClinicBookingDateRange(
       bookingToday,
       BOOKING_START_DATE,
       activeClinic.bookingStartDate,
@@ -346,15 +429,6 @@ function NewAppointmentForm() {
         ? activeClinic.daysOfWeek
         : [0, 1, 2, 3, 4, 6];
 
-    const serviceExceptions = (activeService?.exceptions?.length
-      ? activeService.exceptions
-      : activeService?.exceptionDate
-        ? [{
-            serviceId: activeService.id,
-            exceptionDate: activeService.exceptionDate,
-            exceptionCapacity: activeService.exceptionCapacity,
-          }]
-        : []);
     const hasServiceException = serviceExceptions.length > 0;
     const serviceExceptionOnly = Boolean(activeService?.exceptionOnly && hasServiceException);
     const earliestAllowedDate = activeClinic.bookingStartDate || BOOKING_START_DATE;
@@ -364,12 +438,22 @@ function NewAppointmentForm() {
         const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
         const dayOfWeek = exceptionDateObj.getUTCDay();
         const [, mm, dd] = serviceException.exceptionDate.split('-');
+        const scheduleException = clinicSchedules.find((s) => s.scheduleDate === serviceException.exceptionDate);
+        const capacities = getDateCapacities({
+          clinicMaxDailySlots: activeClinic.maxDailySlots,
+          serviceMaxDailyCapacity: activeService?.maxDailyCapacity,
+          scheduleMaxCapacity: scheduleException?.maxCapacity,
+          serviceExceptionCapacity: serviceException.exceptionCapacity,
+          isClosed: scheduleException?.isClosed,
+        });
         dates.push({
           dateStr: serviceException.exceptionDate,
           label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
           dayOfWeekName: dayNames[dayOfWeek],
           isException: true,
           maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
+          clinicCapacity: capacities.clinicCapacity,
+          serviceCapacity: capacities.serviceCapacity,
         });
       }
       return dates;
@@ -377,8 +461,10 @@ function NewAppointmentForm() {
 
     // Apply the clinic-specific first date; the list shows the unified
     // 180-day window for every bookable service (old 30-day cap removed).
-    for (const dateStr of candidateDates) {
-      if (!hasExtendedBooking && dates.length >= 14) break;
+    // NOTE: no 14-date cap here — the cap applies AFTER the full-day
+    // filter below, so the list still shows 14 bookable days whenever
+    // the window has them.
+    for (const dateStr of rangeDates) {
       const d = new Date(`${dateStr}T12:00:00`);
       const dayOfWeek = d.getDay();
       const [, mm, dd] = dateStr.split('-');
@@ -396,12 +482,21 @@ function NewAppointmentForm() {
       const dateAllowedByService = serviceExceptionOnly ? Boolean(serviceException) : (isOpen || Boolean(serviceException));
       if (dateAllowedByService) {
         const maxCapacity = serviceException?.exceptionCapacity ?? exception?.maxCapacity ?? activeClinic.maxDailySlots;
+        const capacities = getDateCapacities({
+          clinicMaxDailySlots: activeClinic.maxDailySlots,
+          serviceMaxDailyCapacity: activeService?.maxDailyCapacity,
+          scheduleMaxCapacity: exception?.maxCapacity,
+          serviceExceptionCapacity: serviceException?.exceptionCapacity,
+          isClosed: exception?.isClosed,
+        });
         dates.push({
           dateStr,
           label: `${dayNames[dayOfWeek]} (${dd}/${mm})${exception || serviceException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض`,
           dayOfWeekName: dayNames[dayOfWeek],
           isException: Boolean(exception || serviceException),
           maxCapacity,
+          clinicCapacity: capacities.clinicCapacity,
+          serviceCapacity: capacities.serviceCapacity,
         });
       }
     }
@@ -413,31 +508,64 @@ function NewAppointmentForm() {
       const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
       const dayOfWeek = exceptionDateObj.getUTCDay();
       const [, mm, dd] = serviceException.exceptionDate.split('-');
+      const scheduleException = clinicSchedules.find((s) => s.scheduleDate === serviceException.exceptionDate);
+      const capacities = getDateCapacities({
+        clinicMaxDailySlots: activeClinic.maxDailySlots,
+        serviceMaxDailyCapacity: activeService?.maxDailyCapacity,
+        scheduleMaxCapacity: scheduleException?.maxCapacity,
+        serviceExceptionCapacity: serviceException.exceptionCapacity,
+        isClosed: scheduleException?.isClosed,
+      });
       dates.push({
         dateStr: serviceException.exceptionDate,
         label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
         dayOfWeekName: dayNames[dayOfWeek],
         isException: true,
         maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
+        clinicCapacity: capacities.clinicCapacity,
+        serviceCapacity: capacities.serviceCapacity,
       });
     }
 
     return dates;
-  }, [activeClinic, activeService, clinicSchedules, bookingToday]);
+  }, [activeClinic, activeService, clinicSchedules, bookingToday, serviceExceptions]);
 
-  // Default to first available date
+  // Drop fully-booked days from the dropdown (Ahmed 2026-12-09): a day
+  // hides when the selected service is full that day or the whole clinic
+  // is full. The 14-date cap applies AFTER filtering, so the list still
+  // shows 14 bookable days whenever the window has them. While the counts
+  // are loading (or the fetch failed) every date shows — fail-open; the
+  // atomic RPC still enforces capacity at submit.
+  const { dates: availableDates, hiddenFullCount: hiddenFullDaysCount } = useMemo(() => {
+    const { visible, hiddenFullCount } = filterFullDates(
+      candidateDates,
+      availabilityCounts,
+      activeService?.id,
+      activeService?.isWalkInOnly
+    );
+    return {
+      dates: hasExtendedBooking ? visible : visible.slice(0, 14),
+      hiddenFullCount,
+    };
+  }, [candidateDates, availabilityCounts, activeService, hasExtendedBooking]);
+
+  // Default to first available date. Re-picks whenever the current
+  // selection leaves the list — including when the counts arrive and the
+  // selected day turns out to be fully booked (hide-full-days), and when
+  // the list empties entirely the selection is cleared so the form can
+  // never submit a hidden/stale date. (Before this fix the second branch
+  // only picked when NO date was selected, so a clinic without its own
+  // bookingStartDate — everything except audiology — kept a stale date
+  // whose option had disappeared, and the dropdown rendered blank.)
   useEffect(() => {
-    if (activeClinic?.bookingStartDate) {
-      const selectionIsAvailable = availableDates.some((date) => date.dateStr === selectedDate);
-      if (!selectionIsAvailable) {
-        setValue('appointmentDate', availableDates[0]?.dateStr || '');
-      }
+    if (availableDates.length === 0) {
+      if (selectedDate) setValue('appointmentDate', '');
       return;
     }
-    if (availableDates.length > 0 && !selectedDate) {
+    if (!selectedDate || !availableDates.some((date) => date.dateStr === selectedDate)) {
       setValue('appointmentDate', availableDates[0].dateStr);
     }
-  }, [activeClinic?.bookingStartDate, availableDates, selectedDate, setValue]);
+  }, [availableDates, selectedDate, setValue]);
 
   // Form Submit Handler
   const onSubmit = async (values: BookingFormValues) => {
@@ -1098,11 +1226,20 @@ function NewAppointmentForm() {
                       </p>
                     )}
 
-                    {activeClinic?.bookingStartDate && availableDates.length === 0 && (
-                      <p className="text-[10.5px] text-amber-700 mt-1">
-                        لا توجد مواعيد متاحة ضمن نافذة العرض الحالية؛ ستظهر المواعيد الجديدة تلقائيًا مع دخولها في النافذة.
+                    {hiddenFullDaysCount > 0 && availableDates.length > 0 && (
+                      <p className="text-[10.5px] text-[#124E4A] font-semibold mt-1">
+                        الأيام المكتملة الحجز لا تظهر في القائمة، وتعود للظهور تلقائيًا عند إلغاء حجز فيها.
                       </p>
                     )}
+
+                    {availableDates.length === 0 &&
+                      (hiddenFullDaysCount > 0 || activeClinic?.bookingStartDate) && (
+                        <p className="text-[10.5px] text-amber-700 mt-1">
+                          {hiddenFullDaysCount > 0
+                            ? 'كل الأيام المتاحة في الفترة الحالية مكتملة الحجز، لذلك لا تظهر في القائمة. ستعود الأيام للظهور تلقائيًا عند إلغاء حجز فيها، ومع دخول أيام جديدة في نافذة الحجز.'
+                            : 'لا توجد مواعيد متاحة ضمن نافذة العرض الحالية؛ ستظهر المواعيد الجديدة تلقائيًا مع دخولها في النافذة.'}
+                        </p>
+                      )}
 
                     {activeClinic && (
                       <p className="text-[10.5px] text-[#124E4A] font-semibold mt-1">

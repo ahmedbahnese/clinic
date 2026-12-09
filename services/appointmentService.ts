@@ -1027,6 +1027,79 @@ class AppointmentServiceStore {
     };
   }
 
+  /**
+   * Booked counts for a whole date range (booking page: hide fully-booked
+   * days). ONE query, aggregated in memory — never N+1 per-date counts.
+   * Counts only (clinic total + per-service totals); no patient data of
+   * any kind leaves this method. CANCELLED appointments are excluded, so
+   * a day freed by an approved cancellation counts as free again on the
+   * next fetch. Only dates with at least one booking appear in `days`
+   * (absent = 0 booked). Returns null when the clinic does not exist.
+   *
+   * Supabase note: the JS client has no GROUP BY, so the single select
+   * fetches the (tiny) row set for the window and aggregates it here;
+   * .limit(10000) keeps one round trip even for a full 370-day window.
+   */
+  public async getClinicAvailabilityRange(
+    clinicId: string,
+    from: string,
+    to: string
+  ): Promise<{
+    clinicId: string;
+    from: string;
+    to: string;
+    days: Record<string, { clinicBooked: number; services: Record<string, number> }>;
+  } | null> {
+    const clinic = (await this.getClinicByIdAsync(clinicId)) || this.getClinicById(clinicId);
+    if (!clinic) return null;
+    if (from > to) return { clinicId: clinic.id, from, to, days: {} };
+
+    const days: Record<string, { clinicBooked: number; services: Record<string, number> }> = {};
+    const addRow = (dateStr: string, serviceId?: string | null) => {
+      const day = (days[dateStr] ??= { clinicBooked: 0, services: {} });
+      day.clinicBooked += 1;
+      if (serviceId) {
+        day.services[serviceId] = (day.services[serviceId] ?? 0) + 1;
+      }
+    };
+
+    if (isSupabaseConfigured()) {
+      try {
+        const supabase = createAdminClient();
+        const { data, error } = await (supabase as any)
+          .from('appointments')
+          .select('appointment_date, service_id')
+          .eq('clinic_id', clinicId)
+          .gte('appointment_date', from)
+          .lte('appointment_date', to)
+          .neq('status', 'CANCELLED')
+          .limit(10000);
+        if (error) throw new Error(error.message || 'appointments range query failed');
+        for (const row of data ?? []) {
+          if (typeof row?.appointment_date === 'string') {
+            addRow(row.appointment_date, typeof row?.service_id === 'string' ? row.service_id : null);
+          }
+        }
+      } catch (err) {
+        console.warn('getClinicAvailabilityRange error:', err);
+        throw new Error('تعذر جلب المواعيد المتاحة من قاعدة البيانات.');
+      }
+    } else {
+      for (const a of this.appointments) {
+        if (
+          a.clinicId === clinicId &&
+          a.appointmentDate >= from &&
+          a.appointmentDate <= to &&
+          a.status !== 'CANCELLED'
+        ) {
+          addRow(a.appointmentDate, a.serviceId);
+        }
+      }
+    }
+
+    return { clinicId: clinic.id, from, to, days };
+  }
+
   public async upsertClinicScheduleException(
     clinicId: string,
     input: Partial<ClinicScheduleException>,
