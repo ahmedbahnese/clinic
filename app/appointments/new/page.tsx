@@ -430,6 +430,7 @@ function NewAppointmentForm() {
       label: string;
       dayOfWeekName: string;
       isException: boolean;
+      hasServiceException: boolean;
       maxCapacity: number;
       clinicCapacity: number;
       serviceCapacity: number;
@@ -469,6 +470,7 @@ function NewAppointmentForm() {
           label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
           dayOfWeekName: dayNames[dayOfWeek],
           isException: true,
+          hasServiceException: true,
           maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
           clinicCapacity: capacities.clinicCapacity,
           serviceCapacity: capacities.serviceCapacity,
@@ -512,6 +514,7 @@ function NewAppointmentForm() {
           label: `${dayNames[dayOfWeek]} (${dd}/${mm})${exception || serviceException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض`,
           dayOfWeekName: dayNames[dayOfWeek],
           isException: Boolean(exception || serviceException),
+          hasServiceException: Boolean(serviceException),
           maxCapacity,
           clinicCapacity: capacities.clinicCapacity,
           serviceCapacity: capacities.serviceCapacity,
@@ -539,6 +542,7 @@ function NewAppointmentForm() {
         label: `${dayNames[dayOfWeek]} (${dd}/${mm}) — تشغيل استثنائي — السعة: ${serviceException.exceptionCapacity ?? activeClinic.maxDailySlots} مريض`,
         dayOfWeekName: dayNames[dayOfWeek],
         isException: true,
+        hasServiceException: true,
         maxCapacity: serviceException.exceptionCapacity ?? activeClinic.maxDailySlots,
         clinicCapacity: capacities.clinicCapacity,
         serviceCapacity: capacities.serviceCapacity,

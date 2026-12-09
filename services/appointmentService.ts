@@ -199,6 +199,22 @@ const INITIAL_AUDIT_LOGS: AuditLogItem[] = [
   },
 ];
 
+/**
+ * Whether a service has an exception capacity on a date — either via its
+ * exceptions list or the legacy exceptionDate column (same two sources as
+ * the booking/transfer RPCs). On such a date the exception capacity is the
+ * ONLY limit for that service (Ahmed 2026-12-09: the exception day is not
+ * linked to the clinic's count), and its bookings do not consume clinic
+ * slots.
+ */
+function serviceHasExceptionOnDate(service: ClinicService | undefined, date: string): boolean {
+  if (!service) return false;
+  return Boolean(
+    service.exceptions?.some((exception) => exception.exceptionDate === date)
+    || service.exceptionDate === date
+  );
+}
+
 class AppointmentServiceStore {
   private clinics: Clinic[] = [...INITIAL_CLINICS];
   private services: ClinicService[] = [...INITIAL_SERVICES];
@@ -925,6 +941,13 @@ class AppointmentServiceStore {
    * transferred already occupies a slot that day — excluding it keeps the
    * modal from showing 0 remaining (and disabling confirm) for a transfer
    * that adds no net booking.
+   *
+   * Exception rule (Ahmed 2026-12-09): on a service exception date the
+   * exception capacity is the ONLY limit for that service, and its bookings
+   * do not consume clinic slots — so `clinicBooked`/`clinicRemaining`
+   * exclude appointments of services that have an exception on that date,
+   * and each service row carries `hasExceptionOnDate` so callers (transfer
+   * modal) can skip the clinic-cap gate for that service.
    */
   public async getClinicAvailability(
     clinicId: string,
@@ -939,7 +962,7 @@ class AppointmentServiceStore {
     clinicCapacity: number;
     clinicBooked: number;
     clinicRemaining: number;
-    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[];
+    services: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean; hasExceptionOnDate: boolean }[];
   } | null> {
     const clinic = (await this.getClinicByIdAsync(clinicId)) || this.getClinicById(clinicId);
     if (!clinic) return null;
@@ -949,9 +972,13 @@ class AppointmentServiceStore {
     const clinicCapacity = isClosed ? 0 : (scheduleException?.maxCapacity ?? clinic.maxDailySlots);
 
     const services = await this.getClinicServices(clinicId);
-    const serviceRows: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean }[] = [];
+    const serviceRows: { id: string; name: string; capacity: number; booked: number; remaining: number; isWalkInOnly: boolean; exceptionOnly: boolean; hasExceptionOnDate: boolean }[] = [];
 
     let clinicBooked = 0;
+    // Bookings of services that have an exception on this date do not
+    // consume clinic slots (Ahmed 2026-12-09) — they are subtracted from
+    // the clinic total below, so the clinic cap only counts the rest.
+    let exceptionServiceBooked = 0;
     if (isSupabaseConfigured()) {
       try {
         const supabase = createAdminClient();
@@ -977,6 +1004,7 @@ class AppointmentServiceStore {
             .neq('status', 'CANCELLED')
             .neq('id', excludeAppointmentId ?? '');
           const booked = serviceCount || 0;
+          if (exception) exceptionServiceBooked += booked;
           serviceRows.push({
             id: service.id,
             name: service.name,
@@ -985,6 +1013,7 @@ class AppointmentServiceStore {
             remaining: Math.max(0, capacity - booked),
             isWalkInOnly: Boolean(service.isWalkInOnly),
             exceptionOnly: Boolean(service.exceptionOnly),
+            hasExceptionOnDate: Boolean(exception),
           });
         }
       } catch (err) {
@@ -1002,6 +1031,7 @@ class AppointmentServiceStore {
         const booked = this.appointments.filter(
           (a) => a.id !== excludeAppointmentId && a.clinicId === clinicId && a.serviceId === service.id && a.appointmentDate === date && a.status !== 'CANCELLED'
         ).length;
+        if (exception) exceptionServiceBooked += booked;
         serviceRows.push({
           id: service.id,
           name: service.name,
@@ -1010,9 +1040,14 @@ class AppointmentServiceStore {
           remaining: Math.max(0, capacity - booked),
           isWalkInOnly: Boolean(service.isWalkInOnly),
           exceptionOnly: Boolean(service.exceptionOnly),
+          hasExceptionOnDate: Boolean(exception),
         });
       }
     }
+
+    // Clinic slots consumed = all bookings minus exception-service bookings
+    // (appointments of services not in the list stay counted — conservative).
+    clinicBooked = Math.max(0, clinicBooked - exceptionServiceBooked);
 
     return {
       date,
@@ -1039,6 +1074,12 @@ class AppointmentServiceStore {
    * Supabase note: the JS client has no GROUP BY, so the single select
    * fetches the (tiny) row set for the window and aggregates it here;
    * .limit(10000) keeps one round trip even for a full 370-day window.
+   *
+   * Exception rule (Ahmed 2026-12-09): `clinicBooked` counts only clinic
+   * slots actually consumed — bookings of a service that has an exception
+   * on that date do NOT consume clinic slots, so they are excluded here
+   * (per-service totals still count them; the booking page's service check
+   * uses those). Appointments of an unknown service stay counted.
    */
   public async getClinicAvailabilityRange(
     clinicId: string,
@@ -1054,10 +1095,30 @@ class AppointmentServiceStore {
     if (!clinic) return null;
     if (from > to) return { clinicId: clinic.id, from, to, days: {} };
 
+    // (serviceId, date) pairs with an exception capacity. If the services
+    // cannot be loaded, fall back to counting every booking (old
+    // behaviour) rather than failing the whole endpoint.
+    const exceptionKeys = new Set<string>();
+    try {
+      const services = await this.getClinicServices(clinicId);
+      for (const service of services) {
+        for (const exception of service.exceptions ?? []) {
+          exceptionKeys.add(`${service.id}|${exception.exceptionDate}`);
+        }
+        if (service.exceptionDate) {
+          exceptionKeys.add(`${service.id}|${service.exceptionDate}`);
+        }
+      }
+    } catch (err) {
+      console.warn('getClinicAvailabilityRange services error (counting all bookings):', err);
+    }
+
     const days: Record<string, { clinicBooked: number; services: Record<string, number> }> = {};
     const addRow = (dateStr: string, serviceId?: string | null) => {
       const day = (days[dateStr] ??= { clinicBooked: 0, services: {} });
-      day.clinicBooked += 1;
+      if (!serviceId || !exceptionKeys.has(`${serviceId}|${dateStr}`)) {
+        day.clinicBooked += 1;
+      }
       if (serviceId) {
         day.services[serviceId] = (day.services[serviceId] ?? 0) + 1;
       }
@@ -1633,17 +1694,33 @@ class AppointmentServiceStore {
       };
     }
 
-    const dayBookingsCount = this.appointments.filter(
+    // Exception rule (Ahmed 2026-12-09): on a service exception date the
+    // exception capacity is the ONLY limit for that service — the clinic-cap
+    // check is skipped for this booking, and exception-service bookings do
+    // not consume clinic slots, so the count below excludes any appointment
+    // whose service has an exception on this date. The queue number stays
+    // the per-day sequence over ALL appointments of that clinic+day.
+    const exceptionServiceIds = new Set(
+      clinicServices.filter((s) => serviceHasExceptionOnDate(s, input.appointmentDate)).map((s) => s.id)
+    );
+    const dayBookingsTotal = this.appointments.filter(
       (a) => a.clinicId === input.clinicId && a.appointmentDate === input.appointmentDate && a.status !== 'CANCELLED'
     ).length;
+    const dayBookingsCount = this.appointments.filter(
+      (a) =>
+        a.clinicId === input.clinicId &&
+        a.appointmentDate === input.appointmentDate &&
+        a.status !== 'CANCELLED' &&
+        !exceptionServiceIds.has(a.serviceId ?? '')
+    ).length;
 
-    if (dayBookingsCount >= effectiveCapacity) {
+    if (!isServiceExceptionDate && dayBookingsCount >= effectiveCapacity) {
       return {
         success: false,
         error: `عفواً، اكتملت السعة اليومية المتاحة للعيادة في هذا التاريخ (${effectiveCapacity} مريض). يرجى اختيار موعد آخر.`,
       };
     }
-    const queueNumber = dayBookingsCount + 1;
+    const queueNumber = dayBookingsTotal + 1;
 
     const now = new Date().toISOString();
     const initialStatus: AppointmentStatus = input.isWalkIn ? 'CONFIRMED' : 'PENDING_REVIEW';
@@ -2559,11 +2636,29 @@ class AppointmentServiceStore {
     // a same-clinic same-day transfer adds no net booking, so counting it
     // would wrongly reject the transfer in a full clinic. (Cross-clinic
     // transfers are unaffected — the appointment lives in another clinic.)
-    targetDayCount = this.appointments.filter(
+    // Exception rule (Ahmed 2026-12-09): on a service exception date the
+    // exception capacity is the ONLY limit — the clinic-cap check is skipped
+    // when the TARGET service has an exception on the target date, and
+    // exception-service bookings do not consume clinic slots, so the count
+    // below excludes any appointment whose service has an exception that
+    // day. The queue number stays the per-day sequence over ALL
+    // appointments of that clinic+day.
+    const targetExceptionServiceIds = new Set(
+      targetServices.filter((s) => serviceHasExceptionOnDate(s, targetDate)).map((s) => s.id)
+    );
+    const targetDayTotal = this.appointments.filter(
       (a) => a.id !== apt.id && a.clinicId === targetClinicId && a.appointmentDate === targetDate && a.status !== 'CANCELLED'
     ).length;
+    targetDayCount = this.appointments.filter(
+      (a) =>
+        a.id !== apt.id &&
+        a.clinicId === targetClinicId &&
+        a.appointmentDate === targetDate &&
+        a.status !== 'CANCELLED' &&
+        !targetExceptionServiceIds.has(a.serviceId ?? '')
+    ).length;
 
-    if (targetDayCount >= effectiveCapacity) {
+    if (!isServiceExceptionDate && targetDayCount >= effectiveCapacity) {
       return {
         success: false,
         error: `عفواً، سعة العيادة المحول إليها مكتملة في هذا اليوم (${effectiveCapacity} مريض)`,
@@ -2588,7 +2683,7 @@ class AppointmentServiceStore {
 
     const oldClinicName = apt.clinicName;
     const oldDate = apt.appointmentDate;
-    const newQueue = targetDayCount + 1;
+    const newQueue = targetDayTotal + 1;
     const now = new Date().toISOString();
     const transferNote = `تم التحويل من [${oldClinicName}] إلى [${targetClinic.name}] — خدمة [${targetService.name}] برقم دور جديد (#${newQueue}). التاريخ: ${oldDate} ← ${targetDate}. السبب: ${reason || 'تحويل طبي داخلي'}`;
 

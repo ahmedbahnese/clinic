@@ -18,6 +18,13 @@
  * appointments and the page re-fetches the counts fresh on every
  * clinic/service change (and every minute while open) — no long-lived
  * cache ever keeps a freed day hidden.
+ *
+ * Exception rule (Ahmed 2026-12-09): on a service exception date the
+ * exception capacity is the ONLY limit for that service — the clinic
+ * capacity does not hide the day for it, and its bookings do not consume
+ * clinic slots (the range counts already exclude them from clinicBooked).
+ * `isFullDay` therefore skips the clinic check when the date is an
+ * exception date of the selected service (see `hasServiceException`).
  */
 
 import { appointmentStore } from '../services/appointmentService.ts';
@@ -63,6 +70,10 @@ export function getDateCapacities(input: {
  * services cannot be booked online, so only the clinic capacity hides
  * their days. Missing counts mean "no data yet / fetch failed" — fail
  * open (the day stays visible) because the RPC still guards the submit.
+ *
+ * Exception rule (Ahmed 2026-12-09): when `isServiceExceptionDate` is
+ * true the clinic check is skipped — on a service exception date the
+ * exception capacity is the ONLY limit for that service.
  */
 export function isFullDay(input: {
   counts?: AvailabilityDayCounts | null;
@@ -70,10 +81,11 @@ export function isFullDay(input: {
   walkInOnly?: boolean;
   clinicCapacity: number;
   serviceCapacity: number;
+  isServiceExceptionDate?: boolean;
 }): boolean {
   const counts = input.counts;
   if (!counts) return false;
-  if (counts.clinicBooked >= input.clinicCapacity) return true;
+  if (!input.isServiceExceptionDate && counts.clinicBooked >= input.clinicCapacity) return true;
   if (input.walkInOnly || !input.serviceId) return false;
   return (counts.services[input.serviceId] ?? 0) >= input.serviceCapacity;
 }
@@ -82,6 +94,8 @@ export interface FilterableDate {
   dateStr: string;
   clinicCapacity: number;
   serviceCapacity: number;
+  /** True when the date is an exception date of the selected service. */
+  hasServiceException?: boolean;
 }
 
 /**
@@ -105,6 +119,7 @@ export function filterFullDates<T extends FilterableDate>(
         walkInOnly,
         clinicCapacity: date.clinicCapacity,
         serviceCapacity: date.serviceCapacity,
+        isServiceExceptionDate: date.hasServiceException,
       })
     ) {
       hiddenFullCount += 1;
