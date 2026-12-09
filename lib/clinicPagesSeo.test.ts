@@ -368,3 +368,47 @@ test('CLINIC 18: the homepage JSON-LD and the llms.txt Clinics section use the l
     assert.ok(!clinicsSection.includes(old), `Clinics section must not contain ${old}`);
   }
 });
+
+test('CLINIC 19: the repo fallback data uses the live short names', () => {
+  // Ahmed's «حدثها» 2026-12-09 06:43 EET: the four long names that
+  // survived only in the fallback data now match the live CMS short
+  // names too. Fallbacks render only when the CMS is unreachable, so
+  // this is checked by source inspection — the service pulls in the
+  // Supabase clients and the showcase is a React component.
+  const OLD_NAMES = [
+    'عيادة الإيكو والموجات الصوتية',
+    'عيادة طب أسنان الأطفال',
+    'عيادة التغذية ومتابعة النمو',
+    'عيادة السمعيات وتخطيط السمع',
+  ];
+  // 1. services/cmsService.ts DEFAULT_CLINICS_PRESENTATION rows.
+  const service = read('services/cmsService.ts');
+  const fallbackSection = service.slice(service.indexOf('DEFAULT_CLINICS_PRESENTATION'));
+  assert.ok(fallbackSection.length > 0, 'cmsService must have DEFAULT_CLINICS_PRESENTATION');
+  for (const clinic of CLINIC_PAGES) {
+    assert.ok(
+      fallbackSection.includes(`id: '${clinic.id}', name: '${clinic.nameAr}'`),
+      `cmsService fallback must name ${clinic.id} ${clinic.nameAr}`,
+    );
+  }
+  for (const old of OLD_NAMES) {
+    assert.ok(!service.includes(old), `cmsService must no longer contain ${old}`);
+  }
+  // 2. components/ClinicsShowcase.tsx defaultClinics fallback.
+  const showcase = read('components/ClinicsShowcase.tsx');
+  for (const clinic of CLINIC_PAGES) {
+    assert.ok(
+      showcase.includes(`id: '${clinic.id}',\n      name: '${clinic.nameAr}'`),
+      `showcase fallback must name ${clinic.id} ${clinic.nameAr}`,
+    );
+  }
+  for (const old of OLD_NAMES) {
+    assert.ok(!showcase.includes(old), `showcase must no longer contain ${old}`);
+  }
+  // PR #45's card links and booking CTA are untouched by the rename.
+  assert.ok(
+    showcase.includes('href={`/clinics/${clinic.id}`}'),
+    'showcase card titles must still link to /clinics/[id]',
+  );
+  assert.ok(showcase.includes('href={`/book?clinic=${clinic.id}`}'), 'showcase booking CTA must stay');
+});
