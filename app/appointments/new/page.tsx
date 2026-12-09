@@ -179,10 +179,28 @@ function NewAppointmentForm() {
 
   const ticketRef = useRef<HTMLDivElement>(null);
 
+  // Ref to the server-error banner at the top of the form (see the
+  // useEffect below): on a failed submit the user is at the bottom of
+  // the form, so the page must scroll up to the banner.
+  const serverErrorRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     const timer = window.setInterval(() => setBookingToday(getTodayCairoDateString()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // On any submit failure, scroll up to the error banner at the top of
+  // the form — the user is at the bottom (by the submit button) and the
+  // banner is out of sight, so without this they keep retrying without
+  // ever seeing why the booking failed. The banner stays in its place
+  // at the top; only the page moves. serverError is set only in the
+  // four failure branches (and cleared at submit start), so this never
+  // fires on success or on mount.
+  useEffect(() => {
+    if (serverError) {
+      serverErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [serverError]);
 
   // Initialize React Hook Form with Zod Resolver
   const {
@@ -793,7 +811,7 @@ function NewAppointmentForm() {
 
             {/* Server Error Alert Banner */}
             {serverError && (
-              <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm flex items-start gap-3">
+              <div ref={serverErrorRef} className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm flex items-start gap-3">
                 <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5 text-red-600" />
                 <span className="leading-relaxed">{serverError}</span>
               </div>
