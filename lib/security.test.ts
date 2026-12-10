@@ -165,7 +165,7 @@ test('Security 6: Duplicate active reservation in same clinic on same date is bl
     appointmentDate: date,
   });
   assert.equal(second.success, false);
-  assert.match(second.error || '', /يوجد حجز بنفس الرقم لنفس الميلاد/, 'Duplicate booking for same patient on same date must be rejected');
+  assert.match(second.error || '', /يوجد حجز بنفس الاسم ونفس الخدمة/, 'Duplicate booking for same patient on same date must be rejected');
 
   // Third booking for a sibling with a different name sharing the same phone must SUCCEED
   const sibling = await appointmentStore.createAppointment({
@@ -2312,13 +2312,15 @@ test('Security 66: Store never substitutes demo services when the central databa
   assert.match(store, /يجب اختيار خدمة فعلية تابعة للعيادة قبل تسجيل الحجز/, 'createAppointment must require a real service in DB mode');
   // Service name must come from the matched record, not client free text
   assert.match(store, /const resolvedServiceName = matchedService\?\.name \|\| input\.serviceName\?\.trim\(\) \|\| 'كشف واستشارة طبية'/, 'Resolved service name must prefer the real clinic service record');
-  // Mock duplicate guard must span all clinics (no clinicId condition), be DOB-aware,
-  // and fall back to normalized names for legacy rows without a DOB.
-  assert.match(store, /private isSameChildDuplicate\(/, 'Store must centralize the DOB-aware duplicate predicate');
-  assert.match(store, /normalizePatientName\(existing\.patientName\) === normalizePatientName\(patientName\)/, 'Duplicate predicate must normalize names for legacy rows');
-  assert.match(store, /existing\.dateOfBirth === dateOfBirth/, 'Duplicate predicate must compare DOB when present on both sides');
-  assert.match(store, /this\.isSameChildDuplicate\(\s*a,\s*phoneCheck\.normalized/, 'createAppointment mock guard must use the shared predicate');
-  assert.match(store, /this\.isSameChildDuplicate\(a, apt\.phoneNumber, targetDate, apt\.patientName, apt\.dateOfBirth\)/, 'transferClinic mock guard must use the shared predicate on the TARGET date');
+  // Mock duplicate guard is keyed on name + clinic + service + day + phone
+  // (owner rule 2026-12-10); DOB is NOT part of the key, and names compare
+  // normalized so Arabic letter variants count as the same child.
+  assert.match(store, /private isSameChildDuplicate\(/, 'Store must centralize the duplicate predicate');
+  assert.match(store, /normalizePatientName\(existing\.patientName\) === normalizePatientName\(patientName\)/, 'Duplicate predicate must compare normalized names');
+  assert.match(store, /existing\.clinicId !== clinicId/, 'Duplicate predicate must be scoped to the same clinic');
+  assert.match(store, /existing\.serviceId !== serviceId/, 'Duplicate predicate must be scoped to the same service');
+  assert.match(store, /this\.isSameChildDuplicate\(\s*a,\s*input\.clinicId,\s*matchedService\?\.id,\s*phoneCheck\.normalized/, 'createAppointment mock guard must use the shared predicate');
+  assert.match(store, /this\.isSameChildDuplicate\(a, targetClinicId, targetService\.id, apt\.phoneNumber, targetDate, apt\.patientName\)/, 'transferClinic mock guard must use the shared predicate on the TARGET clinic/service/date');
 });
 
 

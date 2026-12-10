@@ -381,7 +381,7 @@ test('Sibling bookings: Same guardian phone can book different children on the s
     appointmentDate: testDate,
   });
   assert.equal(duplicateChild1.success, false, 'Exact same child duplicate on same date must be rejected');
-  assert.match(duplicateChild1.error || '', /يوجد حجز بنفس الرقم لنفس الميلاد/);
+  assert.match(duplicateChild1.error || '', /يوجد حجز بنفس الاسم ونفس الخدمة/);
 });
 
 test('normalizePatientName collapses whitespace, lowercases, and unifies Arabic letter variants matching SQL index', () => {
@@ -489,12 +489,12 @@ test('validateDateOfBirth enforces required, plausible, non-future, and pediatri
   assert.equal(MAX_PATIENT_AGE_YEARS, 18);
 });
 
-test('Cross-clinic duplicate booking for same phone + child + day is blocked in mock store', async () => {
+test('Dedup key is name + clinic + service + day + phone: same child blocked only in same clinic+service', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const phone = '01066554433';
   const date = testAppointmentDate('2026-11-24'); // Tuesday (open)
 
-  // First booking in dentistry
+  // First booking in dentistry (auto-picks the first active service)
   const first = await appointmentStore.createAppointment({
     clinicId: 'dentistry',
     patientName: 'حمزة وليد سمير',
@@ -503,24 +503,36 @@ test('Cross-clinic duplicate booking for same phone + child + day is blocked in 
   });
   assert.equal(first.success, true);
 
-  // Same child + same phone + same day in a DIFFERENT clinic must be blocked
+  // Same child + same phone + same day in a DIFFERENT clinic is now allowed
   const crossClinic = await appointmentStore.createAppointment({
     clinicId: 'echo',
     patientName: 'حمزة وليد سمير',
     phoneNumber: phone,
     appointmentDate: date,
   });
-  assert.equal(crossClinic.success, false, 'Cross-clinic duplicate for same child/day must be rejected');
-  assert.match(crossClinic.error || '', /بنفس الرقم لنفس الميلاد/);
+  assert.equal(crossClinic.success, true, 'Same child in another clinic on the same day must be permitted');
 
-  // Arabic letter-variant (ة -> ه) of the same name must also be blocked
+  // Same child + same phone + same day in the SAME clinic but a DIFFERENT
+  // service is allowed (the first booking auto-picked dentistry_extraction)
+  const otherService = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    serviceId: 'dentistry_filling',
+    patientName: 'حمزة وليد سمير',
+    phoneNumber: phone,
+    appointmentDate: date,
+  });
+  assert.equal(otherService.success, true, 'Same child in another service of the same clinic must be permitted');
+
+  // Arabic letter-variant (ة -> ه) of the same name in the SAME clinic and
+  // service must still be blocked (normalized names are the same child)
   const variant = await appointmentStore.createAppointment({
-    clinicId: 'gi',
+    clinicId: 'dentistry',
     patientName: 'حمزه وليد سمير',
     phoneNumber: phone,
     appointmentDate: date,
   });
   assert.equal(variant.success, false, 'Normalized name variant must be treated as the same child');
+  assert.match(variant.error || '', /يوجد حجز بنفس الاسم ونفس الخدمة/);
 
   // A sibling (different child) on the same phone/day in another clinic is allowed
   const sibling = await appointmentStore.createAppointment({
@@ -532,7 +544,7 @@ test('Cross-clinic duplicate booking for same phone + child + day is blocked in 
   assert.equal(sibling.success, true, 'Different child sharing guardian phone must be permitted');
 });
 
-test('DOB duplicate rule: same phone + same DOB + day blocked across clinics; distinct DOB allowed', async () => {
+test('Dedup ignores DOB: same name + different DOB blocked in same clinic+service; twin (different name, same DOB) allowed', async () => {
   const { appointmentStore } = await import('../services/appointmentService.ts');
   const phone = '01055443322';
   const date = testAppointmentDate('2026-11-25'); // Wednesday (open)
@@ -548,17 +560,28 @@ test('DOB duplicate rule: same phone + same DOB + day blocked across clinics; di
   });
   assert.equal(first.success, true);
 
-  // Same phone + same DOB + same day in another clinic, even with a DIFFERENT
-  // name (e.g. twin / data-entry variant), must be blocked with the client note.
-  const sameDob = await appointmentStore.createAppointment({
-    clinicId: 'echo',
-    patientName: 'اسم مختلف تماماً',
+  // Twin: same phone + same DOB + same day + same clinic + same service,
+  // but a DIFFERENT name — must be allowed (DOB is not the identity).
+  const twin = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    patientName: 'إياد محمود إبراهيم',
     phoneNumber: phone,
     appointmentDate: date,
     dateOfBirth: dob,
   });
-  assert.equal(sameDob.success, false, 'Same phone + same DOB + day must be rejected across clinics');
-  assert.match(sameDob.error || '', /يوجد حجز بنفس الرقم لنفس الميلاد/);
+  assert.equal(twin.success, true, 'Twin with a different name sharing phone + DOB + day must be permitted');
+
+  // Same name + same phone + same day + same clinic + same service, but a
+  // DIFFERENT DOB — must be blocked: DOB is irrelevant to the key.
+  const sameNameDiffDob = await appointmentStore.createAppointment({
+    clinicId: 'dentistry',
+    patientName: 'آدم محمود إبراهيم',
+    phoneNumber: phone,
+    appointmentDate: date,
+    dateOfBirth: '2022-07-01',
+  });
+  assert.equal(sameNameDiffDob.success, false, 'Same name + phone + clinic + service + day must be rejected even with a different DOB');
+  assert.match(sameNameDiffDob.error || '', /يوجد حجز بنفس الاسم ونفس الخدمة/);
 
   // A sibling with a DISTINCT DOB on the same phone/day must be allowed.
   const sibling = await appointmentStore.createAppointment({

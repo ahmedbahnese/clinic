@@ -32,9 +32,10 @@ const FOLLOW_UP = 'srv_gi_1794656149464';
 const FIRST_VISIT_DAY = '2026-12-15'; // Tuesday, a GI working day.
 
 // One distinct child per booking index: the duplicate rule is per
-// phone + DOB + day, so distinct phone + DOB keeps every booking allowed.
-// DOBs start 2015-01-01 (+1 day per index) so every child is 3–12 years
-// old at the visit date and the DOB is always before the visit.
+// (name + clinic + service + day + phone), so a distinct phone keeps
+// every booking allowed. DOBs start 2015-01-01 (+1 day per index) so
+// every child is 3–12 years old at the visit date and the DOB is always
+// before the visit.
 function child(i: number): { name: string; phone: string; dob: string } {
   const phone = `010${String(20000000 + i)}`; // 01020000000 + i, 11 digits.
   const dobDate = new Date('2015-01-01T12:00:00Z');

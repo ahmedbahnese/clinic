@@ -1301,25 +1301,28 @@ class AppointmentServiceStore {
     });
   }
 
-  // One active booking per (phone + DOB + day) across all clinics. When either
-  // side lacks a DOB (legacy rows), fall back to the normalized child name so
-  // siblings with distinct DOBs remain allowed while true duplicates are blocked.
+  // One active booking per (same exact name + same clinic + same service +
+  // same day + same phone) — owner rule 2026-12-10. Date of birth is NOT
+  // part of the key: twins (different names) pass even with the same phone,
+  // clinic, service and day, and the same child in a different service or
+  // clinic on the same day is allowed. Names compare normalized so Arabic
+  // letter variants (أ/ا, ة/ه) and extra spaces count as the same name.
   private isSameChildDuplicate(
     existing: Appointment,
+    clinicId: string,
+    serviceId: string | undefined,
     phoneNumber: string,
     appointmentDate: string,
-    patientName: string,
-    dateOfBirth?: string
+    patientName: string
   ): boolean {
     if (
+      existing.clinicId !== clinicId ||
+      existing.serviceId !== serviceId ||
       existing.phoneNumber !== phoneNumber ||
       existing.appointmentDate !== appointmentDate ||
       existing.status === 'CANCELLED'
     ) {
       return false;
-    }
-    if (dateOfBirth && existing.dateOfBirth) {
-      return existing.dateOfBirth === dateOfBirth;
     }
     return normalizePatientName(existing.patientName) === normalizePatientName(patientName);
   }
@@ -1564,8 +1567,8 @@ class AppointmentServiceStore {
           const msg = error.message || '';
           return {
             success: false,
-            error: msg.includes('duplicate') || msg.includes('مسبق') || msg.includes('بنفس الرقم') || msg.includes('بنفس الميلاد')
-              ? 'يوجد حجز بنفس الرقم لنفس الميلاد.'
+            error: msg.includes('duplicate') || msg.includes('مسبق') || msg.includes('بنفس الرقم') || msg.includes('بنفس الميلاد') || msg.includes('بنفس الاسم')
+              ? 'يوجد حجز بنفس الاسم ونفس الخدمة في نفس اليوم بنفس الرقم.'
               : 'فشل في تسجيل الحجز في قاعدة البيانات المركزية، يرجى المحاولة لاحقاً.',
           };
         }
@@ -1674,23 +1677,26 @@ class AppointmentServiceStore {
       };
     }
 
-    // Local memory transaction check fallback. The duplicate rule spans ALL
-    // clinics: one active booking per (phone + DOB + day), falling back to the
-    // normalized child name for legacy rows without a DOB. Siblings sharing a
-    // guardian phone but with distinct DOBs are allowed.
+    // Local memory transaction check fallback. The duplicate rule is per
+    // (same exact name + same clinic + same service + same day + same
+    // phone) — owner rule 2026-12-10; date of birth is NOT part of the key.
+    // Twins (different names) pass even with the same phone, clinic,
+    // service and day, and the same child in a different service or clinic
+    // on the same day is allowed.
     const existing = this.appointments.find((a) =>
       this.isSameChildDuplicate(
         a,
+        input.clinicId,
+        matchedService?.id,
         phoneCheck.normalized,
         input.appointmentDate,
-        input.patientName,
-        input.dateOfBirth
+        input.patientName
       )
     );
     if (existing) {
       return {
         success: false,
-        error: `يوجد حجز بنفس الرقم لنفس الميلاد (${existing.clinicName}) برقم مرجعي (${existing.referenceNumber}). لا يمكن تسجيل أكثر من حجز نشط بنفس الرقم والميلاد خلال نفس اليوم في أي عيادة.`,
+        error: `يوجد حجز بنفس الاسم ونفس الخدمة في نفس اليوم بنفس الرقم (${existing.clinicName}) برقم مرجعي (${existing.referenceNumber}). لا يمكن تسجيل أكثر من حجز نشط بنفس الاسم والخدمة واليوم والرقم في نفس العيادة.`,
       };
     }
 
@@ -2665,19 +2671,20 @@ class AppointmentServiceStore {
       };
     }
 
-    // Cross-clinic duplicate guard: the child must not already hold another
-    // active booking (same phone + DOB, or legacy name, + day) in any clinic.
-    // Checked against the TARGET date — otherwise a transfer could create a
-    // second active booking for the same child on the new day.
+    // Duplicate guard (owner rule, 2026-12-10): the child must not already
+    // hold another active booking for the same (name + phone) in the TARGET
+    // clinic + TARGET service + TARGET day. Date of birth is NOT part of
+    // the key — otherwise a transfer could create a second active booking
+    // for the same child on the new day.
     const duplicateElsewhere = this.appointments.find(
       (a) =>
         a.id !== apt.id &&
-        this.isSameChildDuplicate(a, apt.phoneNumber, targetDate, apt.patientName, apt.dateOfBirth)
+        this.isSameChildDuplicate(a, targetClinicId, targetService.id, apt.phoneNumber, targetDate, apt.patientName)
     );
     if (duplicateElsewhere) {
       return {
         success: false,
-        error: `يوجد حجز بنفس الرقم لنفس الميلاد (${duplicateElsewhere.clinicName}) برقم مرجعي (${duplicateElsewhere.referenceNumber}). لا يمكن تحويل الحجز مع وجود حجز نشط آخر بنفس الرقم والميلاد خلال نفس اليوم.`,
+        error: `يوجد حجز بنفس الاسم ونفس الخدمة في نفس اليوم بنفس الرقم (${duplicateElsewhere.clinicName}) برقم مرجعي (${duplicateElsewhere.referenceNumber}). لا يمكن تحويل الحجز مع وجود حجز نشط آخر بنفس الاسم والخدمة واليوم والرقم.`,
       };
     }
 
