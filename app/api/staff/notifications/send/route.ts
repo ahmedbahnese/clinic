@@ -68,6 +68,25 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = createAdminClient();
+
+    // Store the announcement first so it appears in the site notifications
+    // bell even when no device is subscribed to Web Push yet. If storing
+    // fails, send nothing: a push that never lands in the bell list would
+    // leave visitors who missed it with no way to see the announcement.
+    const { data: announcement, error: announcementError } = await supabase
+      .from('announcements')
+      .insert({ title, body: message, image_url: image ?? null, url: '/' })
+      .select('id')
+      .single();
+    if (announcementError || !announcement) {
+      console.error('Could not store announcement:', announcementError?.message);
+      return NextResponse.json(
+        { error: 'تعذر حفظ الإعلان الآن، ولم يتم إرسال أي إشعار. حاول مرة أخرى.' },
+        { status: 500 }
+      );
+    }
+    const announcementId = announcement.id;
+
     const { data: subscriptions, error } = await supabase
       .from('web_push_subscriptions')
       .select('endpoint, p256dh, auth')
@@ -75,7 +94,7 @@ export async function POST(request: NextRequest) {
     if (error) throw error;
 
     if (!subscriptions?.length) {
-      return NextResponse.json({ success: true, sent: 0, failed: 0, message: 'لا توجد أجهزة مشتركة في الإشعارات بعد.' });
+      return NextResponse.json({ success: true, announcementId, sent: 0, failed: 0, message: 'لا توجد أجهزة مشتركة في الإشعارات بعد.' });
     }
 
     webpush.setVapidDetails(subject, publicKey, privateKey);
@@ -112,7 +131,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ success: true, sent, failed, removedExpired: staleEndpoints.length });
+    return NextResponse.json({ success: true, announcementId, sent, failed, removedExpired: staleEndpoints.length });
   } catch (error) {
     console.error('Web Push broadcast failed:', error);
     return NextResponse.json({ error: 'تعذر إرسال الإشعار إلى الأجهزة المشتركة.' }, { status: 500 });
