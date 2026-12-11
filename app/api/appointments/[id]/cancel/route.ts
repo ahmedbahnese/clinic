@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { appointmentStore } from '@/services/appointmentService';
 import { AuthService } from '@/services/authService';
+import { notifyBookingStatusTransition } from '@/lib/bookingPush';
 
 export async function POST(
   req: NextRequest,
@@ -22,6 +23,10 @@ export async function POST(
       );
     }
 
+    // Snapshot before cancelling so the booking push can carry the
+    // clinic/date and only fire on a real transition into CANCELLED.
+    const before = await appointmentStore.getAppointmentByIdAsync(id, token);
+
     const result = await appointmentStore.cancelAppointment(id, reason, {
       staffUser,
       userToken: token,
@@ -29,6 +34,11 @@ export async function POST(
 
     if (!result.success) {
       return NextResponse.json({ error: result.error || 'تعذر إلغاء الحجز' }, { status: 400 });
+    }
+
+    // Fire-and-forget booking push; the helper never throws.
+    if (before) {
+      await notifyBookingStatusTransition(before.status, { ...before, status: 'CANCELLED' });
     }
 
     return NextResponse.json({

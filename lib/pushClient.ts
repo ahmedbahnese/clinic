@@ -82,6 +82,42 @@ export async function getPushOptInState(): Promise<PushOptInState> {
 
 export type PushActionResult = { ok: true } | { ok: false; error: string };
 
+/** This device's current push endpoint, or null when not subscribed. */
+export async function getCurrentPushEndpoint(): Promise<string | null> {
+  if (!isPushSupported()) return null;
+  const subscription = await getExistingSubscription();
+  return subscription?.endpoint ?? null;
+}
+
+/**
+ * Link this device's existing subscription to a booking so confirmation /
+ * cancellation / transfer / reminder pushes reach it. The server validates
+ * reference + phone; failures are reported, never thrown.
+ */
+export async function linkCurrentSubscriptionToBooking(
+  referenceNumber: string,
+  phoneNumber: string
+): Promise<PushActionResult> {
+  try {
+    const endpoint = await getCurrentPushEndpoint();
+    if (!endpoint) {
+      return { ok: false, error: 'الإشعارات غير مفعّلة على هذا الجهاز بعد.' };
+    }
+    const response = await fetch('/api/notifications/link-booking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ referenceNumber, phoneNumber, endpoint }),
+    });
+    if (!response.ok) {
+      return { ok: false, error: await readServerError(response, 'تعذر ربط الإشعارات بالحجز الآن. حاول مرة أخرى.') };
+    }
+    return { ok: true };
+  } catch (error) {
+    console.warn('Booking push link failed:', error);
+    return { ok: false, error: 'تعذر ربط الإشعارات بالحجز الآن. حاول مرة أخرى.' };
+  }
+}
+
 async function readServerError(response: Response, fallback: string): Promise<string> {
   try {
     const data = await response.json();
