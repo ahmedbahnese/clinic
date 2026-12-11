@@ -18,6 +18,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
+import { NotificationsBell } from '@/components/NotificationsBell';
 import {
   isPwaStandaloneMode,
   PWA_INSTALL_REQUEST_EVENT,
@@ -212,6 +213,7 @@ export function SiteHeader({
         {/* Left side: External Hospital Site Link */}
         <div className="hidden lg:flex items-center gap-2">
           {renderPwaInstallControl()}
+          <NotificationsBell />
           <ThemeToggle />
           <a
             href={formattedHospitalUrl}
@@ -228,6 +230,7 @@ export function SiteHeader({
         {/* Mobile Menu Button */}
         <div className="flex lg:hidden items-center gap-2">
           <ThemeToggle />
+          <NotificationsBell />
           {renderPwaInstallControl(true)}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}

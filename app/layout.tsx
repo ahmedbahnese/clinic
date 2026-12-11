@@ -3,6 +3,7 @@ import { Cairo } from 'next/font/google';
 import Script from 'next/script';
 import { PwaRuntime } from '@/components/PwaRuntime';
 import { PwaInstallPrompt } from '@/components/PwaInstallPrompt';
+import { NotificationsOptInCard } from '@/components/NotificationsOptInCard';
 import { iosStartupImages, PWA_EARLY_BACKGROUND_CSS } from '@/lib/pwaLaunch';
 import { resolveSiteUrl } from '@/lib/siteUrl';
 import './globals.css';
@@ -110,6 +111,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`${cairo.className} antialiased min-h-screen`}>
         <PwaRuntime />
         <PwaInstallPrompt />
+        <NotificationsOptInCard />
         {children}
       </body>
     </html>
