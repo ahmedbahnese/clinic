@@ -499,6 +499,31 @@ export interface Database {
         };
         Relationships: [];
       };
+      announcements: {
+        Row: {
+          id: string;
+          title: string;
+          body: string;
+          image_url: string | null;
+          url: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          title: string;
+          body: string;
+          image_url?: string | null;
+          url?: string;
+          created_at?: string;
+        };
+        Update: {
+          title?: string;
+          body?: string;
+          image_url?: string | null;
+          url?: string;
+        };
+        Relationships: [];
+      };
       otp_verifications: {
         Row: {
           phone: string;
