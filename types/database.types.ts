@@ -524,6 +524,51 @@ export interface Database {
         };
         Relationships: [];
       };
+      booking_push_links: {
+        Row: {
+          id: string;
+          reference_number: string;
+          endpoint: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          reference_number: string;
+          endpoint: string;
+          created_at?: string;
+        };
+        Update: {
+          reference_number?: string;
+          endpoint?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'booking_push_links_endpoint_fkey';
+            columns: ['endpoint'];
+            isOneToOne: false;
+            referencedRelation: 'web_push_subscriptions';
+            referencedColumns: ['endpoint'];
+          },
+        ];
+      };
+      booking_reminder_log: {
+        Row: {
+          reference_number: string;
+          appointment_date: string;
+          sent_at: string;
+        };
+        Insert: {
+          reference_number: string;
+          appointment_date: string;
+          sent_at?: string;
+        };
+        Update: {
+          reference_number?: string;
+          appointment_date?: string;
+          sent_at?: string;
+        };
+        Relationships: [];
+      };
       otp_verifications: {
         Row: {
           phone: string;

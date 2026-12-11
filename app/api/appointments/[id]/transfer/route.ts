@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { appointmentStore } from '@/services/appointmentService';
 import { AuthService } from '@/services/authService';
+import { sendBookingPush } from '@/lib/bookingPush';
 
 export async function POST(
   req: NextRequest,
@@ -46,6 +47,10 @@ export async function POST(
     if (!result.success || !result.appointment) {
       return NextResponse.json({ error: result.error || 'تعذر تحويل المريض' }, { status: 400 });
     }
+
+    // Fire-and-forget booking push with the NEW clinic/service/date; the
+    // helper never throws, so a push failure cannot affect the transfer.
+    await sendBookingPush('transferred', result.appointment);
 
     return NextResponse.json({
       success: true,

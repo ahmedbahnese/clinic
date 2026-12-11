@@ -36,6 +36,7 @@ import {
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
+import { BookingPushOptIn } from '@/components/BookingPushOptIn';
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
 import { isTurnstileConfigured } from '@/lib/turnstileWidget';
 import { submitBooking } from './actions';
@@ -786,6 +787,13 @@ function NewAppointmentForm() {
                 }
               />
             </div>
+
+            {/* Booking push opt-in: auto-links when notifications are
+                already enabled; otherwise one-tap enable + link. */}
+            <BookingPushOptIn
+              referenceNumber={confirmedAppointment.referenceNumber}
+              phoneNumber={confirmedAppointment.phoneNumber}
+            />
           </div>
         ) : (
           /* ================================================================ */

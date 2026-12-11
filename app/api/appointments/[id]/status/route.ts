@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { appointmentStore } from '@/services/appointmentService';
 import { AuthService } from '@/services/authService';
 import { isTodayLocalDate } from '@/lib/rules';
+import { notifyBookingStatusTransition } from '@/lib/bookingPush';
 
 export async function POST(
   req: NextRequest,
@@ -45,10 +46,20 @@ export async function POST(
       }
     }
 
+    // Previous status for the booking push hook: only a real transition
+    // into CONFIRMED/CANCELLED notifies the patient's linked device.
+    const previousStatus = status === 'CONFIRMED' || status === 'CANCELLED'
+      ? (await appointmentStore.getAppointmentByIdAsync(id, token))?.status
+      : undefined;
+
     const result = await appointmentStore.updateStatus(id, status, staffUser, note, token);
     if (!result.success || !result.appointment) {
       return NextResponse.json({ error: result.error || 'تعذر تحديث الحالة' }, { status: 400 });
     }
+
+    // Fire-and-forget booking push (confirmation/cancellation). The helper
+    // never throws, so a push failure cannot affect the status update.
+    await notifyBookingStatusTransition(previousStatus, result.appointment);
 
     return NextResponse.json({
       success: true,

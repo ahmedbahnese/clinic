@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { appointmentStore } from '@/services/appointmentService';
 import { AuthService } from '@/services/authService';
+import { notifyCancellationApprovedPush } from '@/lib/bookingPush';
 
 export async function POST(
   req: NextRequest,
@@ -60,6 +61,12 @@ export async function POST(
         { error: result.error || 'تعذر البت في طلب الإلغاء' },
         { status: 400 }
       );
+    }
+
+    // Fire-and-forget booking push on approval; the helper resolves the
+    // booking from the request row and never throws.
+    if (decision === 'APPROVED') {
+      await notifyCancellationApprovedPush(id);
     }
 
     return NextResponse.json({
