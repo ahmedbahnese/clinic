@@ -40,8 +40,6 @@
 //     clinic level. Echo's service texts repeat the clinic text
 //     unnumbered, so they are not repeated per service either.
 import { resolveSiteUrl } from './siteUrl.ts';
-import { BOOKING_START_DATE } from './rules.ts';
-import { formatClinicBookingStartDate } from './clinicBooking.ts';
 
 export interface ClinicPageService {
   id: string;
@@ -259,12 +257,12 @@ export function clinicPageTitle(clinic: ClinicPage): string {
 }
 
 export function clinicPageDescription(clinic: ClinicPage): string {
-  const firstBookable = clinic.bookingStartDate
-    ? ` أول موعد متاح للحجز: ${formatClinicBookingStartDate(clinic.bookingStartDate)}.`
-    : '';
+  // No dates on clinic pages (owner decision 2026-12-15): a fixed
+  // "first available" date goes stale and misleads; real available
+  // dates live on the booking page only.
   return (
     `${clinic.description} أيام العمل: ${formatClinicDaysAr(clinic.daysAr)}، ` +
-    `من ${formatWorkingHours(clinic.workingHours)}.${firstBookable}`
+    `من ${formatWorkingHours(clinic.workingHours)}.`
   );
 }
 
@@ -273,11 +271,6 @@ export function clinicPageCanonical(
   siteUrl: string = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL),
 ): string {
   return `${siteUrl}/clinics/${slug}`;
-}
-
-/** First bookable date shown on the page (DD/MM/YYYY). */
-export function clinicFirstBookableDate(clinic: ClinicPage): string {
-  return formatClinicBookingStartDate(clinic.bookingStartDate ?? BOOKING_START_DATE);
 }
 
 export function buildClinicJsonLd(

@@ -11,7 +11,6 @@ import {
   clinicPageTitle,
   clinicPageDescription,
   clinicPageCanonical,
-  clinicFirstBookableDate,
   formatClinicDaysAr,
   buildClinicJsonLd,
 } from './clinicPages.ts';
@@ -115,19 +114,19 @@ test('CLINIC 4: working days + hours match the live CMS for every clinic', () =>
   assert.equal(formatClinicDaysAr(['الأحد', 'الأربعاء', 'الخميس']), 'الأحد، الأربعاء والخميس');
 });
 
-test('CLINIC 5: booking start dates — audiology 22/02/2027, the rest 14/12/2026', () => {
+test('CLINIC 5: clinic pages show no dates — real dates live on the booking page', () => {
+  // Owner decision 2026-12-15: remove the fixed "أول موعد متاح" date
+  // from clinic pages entirely instead of recalculating it daily.
   const audiology = getClinicPage('audiology');
   assert.ok(audiology);
-  assert.equal(audiology.bookingStartDate, '2027-02-22');
-  assert.equal(clinicFirstBookableDate(audiology), '22/02/2027');
-  for (const slug of ['echo', 'dentistry', 'neuro', 'gi', 'nutrition']) {
+  assert.equal(audiology.bookingStartDate, '2027-02-22', 'booking start data stays for the booking flow');
+  for (const slug of ['echo', 'dentistry', 'neuro', 'gi', 'nutrition', 'audiology']) {
     const clinic = getClinicPage(slug);
     assert.ok(clinic);
-    assert.equal(clinic.bookingStartDate, undefined, `${slug} has no clinic-specific start date`);
-    assert.equal(clinicFirstBookableDate(clinic), '14/12/2026', `${slug} books from the hospital launch`);
+    const desc = clinicPageDescription(clinic);
+    assert.ok(!desc.includes('أول موعد'), `${slug} description must not promise a first-available date`);
+    assert.ok(!/\d{2}\/\d{2}\/\d{4}/.test(desc), `${slug} description must not contain a date`);
   }
-  const audiologyDesc = clinicPageDescription(audiology);
-  assert.ok(audiologyDesc.includes('22/02/2027'), 'audiology description must state its first bookable date');
 });
 
 test('CLINIC 6: daily capacities match the live clinic caps', () => {

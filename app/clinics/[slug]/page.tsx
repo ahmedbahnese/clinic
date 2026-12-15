@@ -17,7 +17,6 @@ import {
   clinicPageTitle,
   clinicPageDescription,
   clinicPageCanonical,
-  clinicFirstBookableDate,
   formatClinicDaysAr,
   formatWorkingHours,
   buildClinicJsonLd,
@@ -141,10 +140,6 @@ export default async function ClinicPage({
               <dd className="text-[#334155]">
                 حتى {clinic.maxDailySlots} حالة يوميًا
               </dd>
-            </div>
-            <div className="flex gap-2">
-              <dt className="font-bold text-[#124E4A] shrink-0">أول موعد متاح:</dt>
-              <dd className="text-[#334155]">{clinicFirstBookableDate(clinic)}</dd>
             </div>
           </dl>
         </section>
