@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import type { NoticeBarDisplayConfig } from '@/types/cms';
 import { cmsService } from '@/services/cmsService';
 import { resolveSiteUrl } from '@/lib/siteUrl';
+import { OG_IMAGE_URL, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT } from '@/lib/ogImage';
 import { buildHospitalJsonLd } from '@/lib/hospitalSchema';
 import { NoticeBar } from '@/components/NoticeBar';
 import AnnouncementCarousel from '@/components/AnnouncementCarousel';
@@ -49,20 +50,30 @@ export async function generateMetadata(): Promise<Metadata> {
     openGraph: {
       title: settings.meta_title,
       description: settings.meta_description,
-      // Open Graph completion (2026-12-05, Ahmed approved): the CMS og
-      // image is 1200×630 (og-image-1200x630.jpg). If it ever changes
-      // size, update width/height below — the Sharing Debugger and
-      // WhatsApp trust the declared numbers.
+      // Open Graph completion (2026-12-05, Ahmed approved): the og
+      // image is 1200×630 (og-image-1200x630.jpg). Since 2026-12-15
+      // the same file is served from the site's own domain
+      // (/og-image.jpg, see lib/ogImageData.ts) instead of Supabase
+      // storage — the cross-domain fetch was slow enough that
+      // WhatsApp previews often never appeared. If the artwork ever
+      // changes size, update width/height below — the Sharing
+      // Debugger and WhatsApp trust the declared numbers.
       url: resolveSiteUrl(settings.canonical_url),
       type: 'website',
       images: [
         {
-          url: settings.og_image_url || '/logo-main.png',
-          width: 1200,
-          height: 630,
+          url: OG_IMAGE_URL,
+          width: OG_IMAGE_WIDTH,
+          height: OG_IMAGE_HEIGHT,
           alt: settings.meta_title,
         },
       ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: settings.meta_title,
+      description: settings.meta_description,
+      images: [OG_IMAGE_URL],
     },
     alternates: {
       // The CMS canonical_url is the apex https://bsch-clinic.com, but
