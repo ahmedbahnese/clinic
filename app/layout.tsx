@@ -1,3 +1,4 @@
+import { OG_IMAGE_URL, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT } from '@/lib/ogImage';
 import type { Metadata, Viewport } from 'next';
 import { Cairo } from 'next/font/google';
 import Script from 'next/script';
@@ -60,7 +61,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
     description: 'منصة حجز المواعيد والاستعلام للعيادات الخارجية بمستشفى الأطفال التخصصي بالبحيرة — احجز موعدك بالاسم ورقم الهاتف فقط وتابع حالة حجزك وتعليمات الحضور.',
-    images: [{ url: '/logo-main.png', width: 800, height: 800, alt: 'شعار مستشفى الأطفال التخصصي بالبحيرة' }],
+    images: [{ url: OG_IMAGE_URL, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: 'العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة' }],
     type: 'website',
     locale: 'ar_EG',
   },
@@ -68,7 +69,7 @@ export const metadata: Metadata = {
     card: 'summary_large_image',
     title: 'BSCH Clinics — العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
     description: 'منصة حجز المواعيد والاستعلام للعيادات الخارجية بمستشفى الأطفال التخصصي بالبحيرة — احجز موعدك بالاسم ورقم الهاتف فقط وتابع حالة حجزك وتعليمات الحضور.',
-    images: ['/logo-main.png'],
+    images: [OG_IMAGE_URL],
   },
 };
 

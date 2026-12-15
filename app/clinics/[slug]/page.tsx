@@ -21,6 +21,7 @@ import {
   formatWorkingHours,
   buildClinicJsonLd,
 } from '@/lib/clinicPages';
+import { OG_IMAGE_URL, OG_IMAGE_WIDTH, OG_IMAGE_HEIGHT } from '@/lib/ogImage';
 import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 
@@ -48,6 +49,18 @@ export async function generateMetadata({
       url: clinicPageCanonical(slug),
       type: 'website',
       locale: 'ar_EG',
+      // Preview image (2026-12-15): clinic pages had no og:image, so
+      // shared clinic links showed as bare URLs on WhatsApp. Same
+      // 1200×630 site image, served from the site's own domain.
+      images: [
+        { url: OG_IMAGE_URL, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT, alt: title },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [OG_IMAGE_URL],
     },
   };
 }
