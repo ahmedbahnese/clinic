@@ -156,6 +156,20 @@ function NewAppointmentForm() {
   const [clinicServices, setClinicServices] = useState<ClinicService[]>([]);
   const [loadingServices, setLoadingServices] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Offline stop (2026-12-15): the installed app opens offline from the
+  // cached shell, but booking stops here — day availability and submit
+  // need the network, and no stale availability is shown as real.
+  const [isOffline, setIsOffline] = useState(false);
+  useEffect(() => {
+    const updateConnection = () => setIsOffline(!navigator.onLine);
+    updateConnection();
+    window.addEventListener('online', updateConnection);
+    window.addEventListener('offline', updateConnection);
+    return () => {
+      window.removeEventListener('online', updateConnection);
+      window.removeEventListener('offline', updateConnection);
+    };
+  }, []);
   const [serverError, setServerError] = useState<string | null>(null);
   const [confirmedAppointment, setConfirmedAppointment] = useState<Appointment | null>(null);
   // Turnstile bot-protection token. Stays '' until the widget exists
@@ -596,6 +610,10 @@ function NewAppointmentForm() {
     setSubmitting(true);
 
     try {
+      if (!navigator.onLine) {
+        setServerError('محتاج إنترنت لإتمام الحجز. اختيار اليوم المتاح وتأكيد الحجز يحتاجان اتصالًا بالشبكة، يرجى إعادة المحاولة عند عودة الإنترنت.');
+        return;
+      }
       if (activeService?.isWalkInOnly) {
         setServerError('هذه الخدمة بالحضور المباشر فقط ولا يتم الحجز الإلكتروني بها. يرجى التوجه للاستقبال في نفس اليوم.');
         return;
@@ -1345,13 +1363,19 @@ function NewAppointmentForm() {
                     <span>جارٍ التحقق من أنك لست روبوتًا، انتظر لحظة…</span>
                   </p>
                 )}
+                {isOffline && (
+                  <p className="flex items-center justify-center gap-2 rounded-2xl bg-amber-100 px-4 py-3 text-center text-xs sm:text-sm font-bold text-amber-950" role="status" aria-live="polite">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>محتاج إنترنت لإتمام الحجز — اختيار اليوم المتاح وتأكيد الحجز يحتاجان اتصالًا بالشبكة.</span>
+                  </p>
+                )}
                 <button
                   type="submit"
-                  disabled={submitting || Boolean(activeService?.isWalkInOnly) || awaitingTurnstile}
+                  disabled={submitting || isOffline || Boolean(activeService?.isWalkInOnly) || awaitingTurnstile}
                   className={`w-full py-4 rounded-2xl text-white text-sm sm:text-base font-bold shadow-md transition-all flex items-center justify-center gap-2.5 ${
                     submitting
                       ? 'bg-[#066560] cursor-wait opacity-90'
-                      : activeService?.isWalkInOnly
+                      : isOffline || activeService?.isWalkInOnly
                         ? 'bg-slate-400 cursor-not-allowed opacity-80'
                         : awaitingTurnstile
                           ? 'bg-[#087F78] cursor-not-allowed opacity-60'

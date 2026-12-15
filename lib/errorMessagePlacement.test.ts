@@ -112,7 +112,7 @@ test('Error placement 5: success scroll-to-top and Turnstile guard are unchanged
     'success scroll-to-top is missing or changed',
   );
   assert.ok(
-    page.includes('disabled={submitting || Boolean(activeService?.isWalkInOnly) || awaitingTurnstile}'),
+    page.includes('disabled={submitting || isOffline || Boolean(activeService?.isWalkInOnly) || awaitingTurnstile}'),
     'submit button disabled condition changed',
   );
   assert.ok(
