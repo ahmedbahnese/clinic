@@ -1,4 +1,4 @@
-/* BSCH Clinics PWA v2 (2026-12-15, Ahmed approved offline shell):
+/* BSCH Clinics PWA v3 (2026-12-15, Ahmed: public pages with images offline; tracking/staff show in-app no-connection):
  * Public pages only are cached so the installed app opens as a real app
  * offline: home, the six clinic pages, and the booking start page.
  * Network-first for pages (freshest online, cached copy offline).
@@ -6,7 +6,7 @@
  * Booking itself stops offline: availability/submit need the network, and
  * no stale availability is ever shown as real (see booking page banner). */
 const CACHE_PREFIX = 'bsch-clinic-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const CLINIC_SLUGS = ['echo', 'dentistry', 'neuro', 'gi', 'nutrition', 'audiology'];
 const PUBLIC_PAGES = [
   '/',
@@ -16,6 +16,7 @@ const PUBLIC_PAGES = [
 const PRECACHE_URLS = ['/offline.html', '/pwa/icon-192.png', '/pwa/icon-512.png', ...PUBLIC_PAGES];
 const PUBLIC_PAGE_SET = new Set(PUBLIC_PAGES);
 const MAX_PRECACHE_ASSETS = 80;
+const MAX_PRECACHE_IMAGES = 24;
 
 function isPublicPage(pathname) {
   return PUBLIC_PAGE_SET.has(pathname);
@@ -51,6 +52,33 @@ async function precachePage(cache, pagePath) {
       await cache.put(assetUrl, assetResponse);
     }
   }));
+  // Public page images: CMS images are served same-origin through the
+  // Next.js optimizer (/_next/image?url=<supabase>&w=..), which the old
+  // image-extension rule never matched, so pages opened offline imageless.
+  // Precache one reasonable variant per image (largest width <=1080).
+  const decoded = html.replace(/&amp;/g, '&');
+  const bySource = new Map();
+  const imgPattern = /\/_next\/image\?[^"'\s<>]+/g;
+  let imgMatch;
+  while ((imgMatch = imgPattern.exec(decoded)) !== null) {
+    try {
+      const u = new URL(imgMatch[0], self.location.origin);
+      const source = u.searchParams.get('url') || imgMatch[0];
+      const width = Number(u.searchParams.get('w') || 0);
+      const prev = bySource.get(source);
+      const score = width <= 1080 ? width : 1080 - (width - 1080) / 100;
+      if (!prev || score > prev.score) bySource.set(source, { href: u.pathname + u.search, score });
+    } catch { /* skip malformed */ }
+  }
+  const directPattern = /(?:src|href)="(\/(?:assets|pwa)\/[^"]+\.(?:png|jpe?g|webp|svg))"/g;
+  while ((imgMatch = directPattern.exec(decoded)) !== null) {
+    if (!bySource.has(imgMatch[1])) bySource.set(imgMatch[1], { href: imgMatch[1], score: 0 });
+  }
+  await Promise.allSettled([...bySource.values()].slice(0, MAX_PRECACHE_IMAGES).map(async ({ href }) => {
+    if (await cache.match(href)) return;
+    const imgResponse = await fetch(href, { credentials: 'same-origin' });
+    if (imgResponse.ok && imgResponse.type === 'basic') await cache.put(href, imgResponse);
+  }));
 }
 
 self.addEventListener('install', (event) => {
@@ -58,7 +86,7 @@ self.addEventListener('install', (event) => {
     const cache = await caches.open(CACHE_NAME);
     // Static shell first; a single failed page must not fail the install.
     await Promise.allSettled([
-      cache.addAll(['/offline.html', '/pwa/icon-192.png', '/pwa/icon-512.png']),
+      cache.addAll(['/offline.html', '/pwa/icon-192.png', '/pwa/icon-512.png', '/logo-main.png']),
       ...PUBLIC_PAGES.map((pagePath) => precachePage(cache, pagePath)),
     ]);
     await self.skipWaiting();
@@ -109,6 +137,53 @@ self.addEventListener('fetch', (event) => {
       const offline = await caches.match('/offline.html');
       return offline || Response.error();
     }));
+    return;
+  }
+
+  // Client-side navigation (RSC) to tracking/staff/other non-public pages:
+  // never cached; offline it must land on the in-app no-connection page,
+  // not a broken web view. Returning the offline document makes Next fall
+  // back to a full load, which the navigate handler serves offline.html.
+  const isRsc = request.headers.get('RSC') === '1' || url.searchParams.has('_rsc');
+  if (isRsc) {
+    event.respondWith(fetch(request).catch(async () => {
+      // Public page: its cached document (full-load fallback, app shell).
+      // Tracking/staff/anything else: in-app no-connection page, no data.
+      if (isPublicPage(url.pathname)) {
+        const cachedPage = await caches.match(url.pathname);
+        if (cachedPage) return cachedPage;
+      }
+      const offline = await caches.match('/offline.html');
+      return offline || Response.error();
+    }));
+    return;
+  }
+
+  // Optimized public images (CMS imagery via /_next/image): cache-first,
+  // and offline fall back to any cached width variant of the same image.
+  if (url.pathname === '/_next/image') {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      if (cached) return cached;
+      try {
+        const response = await fetch(request);
+        if (response.ok && response.type === 'basic') await cache.put(request, response.clone());
+        return response;
+      } catch {
+        const source = url.searchParams.get('url');
+        if (source) {
+          for (const key of await cache.keys()) {
+            const keyUrl = new URL(key.url);
+            if (keyUrl.pathname === '/_next/image' && keyUrl.searchParams.get('url') === source) {
+              const variant = await cache.match(key);
+              if (variant) return variant;
+            }
+          }
+        }
+        return Response.error();
+      }
+    })());
     return;
   }
 
