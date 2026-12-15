@@ -3,6 +3,7 @@
 import { headers } from 'next/headers';
 import { appointmentStore } from '@/services/appointmentService';
 import { normalizeAndValidateEgyptianPhone, validatePatientName, validateGuardianNationalId, validateDateOfBirth } from '@/lib/rules';
+import { isClinicDayBookable } from '@/lib/clinicBooking';
 import { checkIpRateLimit } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import type { Appointment } from '@/types';
@@ -135,6 +136,18 @@ export async function submitBooking(data: BookingFormData): Promise<{
       return {
         success: false,
         error: 'العيادة المختارة غير متاحة للحجز حالياً',
+      };
+    }
+
+    // 8b. A past day can never be booked, even when it was not fully
+    // booked, and today closes once the clinic's working hours end
+    // (Ahmed 2026-12-15). The dropdown already hides such days; this is
+    // the server safety net for a stale page or a hand-crafted request.
+    // The atomic RPC also rejects past dates (Africa/Cairo).
+    if (!isClinicDayBookable(data.appointmentDate, clinic.workingHours)) {
+      return {
+        success: false,
+        error: 'هذا اليوم انتهى ولا يمكن الحجز فيه. يرجى اختيار يوم قادم من القائمة.',
       };
     }
 

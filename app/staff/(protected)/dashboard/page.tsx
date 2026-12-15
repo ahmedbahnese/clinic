@@ -539,7 +539,7 @@ export default function StaffDashboardPage() {
 
     if (serviceExceptionOnly) {
       for (const serviceException of serviceExceptions) {
-        if (serviceException.exceptionDate < earliestAllowedDate) continue;
+        if (serviceException.exceptionDate < earliestAllowedDate || serviceException.exceptionDate < today) continue;
         dates.push({
           dateStr: serviceException.exceptionDate,
           label: labelFor(serviceException.exceptionDate, serviceException.exceptionCapacity ?? targetClinic.maxDailySlots, true),
@@ -565,7 +565,7 @@ export default function StaffDashboardPage() {
     // Append a distant service exception date so it stays visible even
     // outside the 180-day window (same as the booking form).
     for (const serviceException of serviceExceptions) {
-      if (serviceException.exceptionDate < earliestAllowedDate || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
+      if (serviceException.exceptionDate < earliestAllowedDate || serviceException.exceptionDate < today || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
       dates.push({
         dateStr: serviceException.exceptionDate,
         label: labelFor(serviceException.exceptionDate, serviceException.exceptionCapacity ?? targetClinic.maxDailySlots, true),
