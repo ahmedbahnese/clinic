@@ -50,7 +50,7 @@ import {
   getTodayCairoDateString,
   BOOKING_START_DATE,
 } from '@/lib/rules';
-import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isExtendedBookingService, splitInstructionLines } from '@/lib/clinicBooking';
+import { formatClinicBookingStartDate, getClinicBookingDateRange, getClinicInstructionLines, isClinicDayBookable, isExtendedBookingService, splitInstructionLines } from '@/lib/clinicBooking';
 import {
   filterFullDates,
   getDateCapacities,
@@ -191,6 +191,9 @@ function NewAppointmentForm() {
   const turnstileWidgetRef = useRef<TurnstileWidgetHandle | null>(null);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [bookingToday, setBookingToday] = useState(getTodayCairoDateString());
+  // Ticking "now" so today drops out of the date list the minute the
+  // clinic's working hours end, without a page reload (Ahmed 2026-12-15).
+  const [bookingNow, setBookingNow] = useState(() => new Date());
 
   const ticketRef = useRef<HTMLDivElement>(null);
 
@@ -200,7 +203,10 @@ function NewAppointmentForm() {
   const serverErrorRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setBookingToday(getTodayCairoDateString()), 60_000);
+    const timer = window.setInterval(() => {
+      setBookingToday(getTodayCairoDateString());
+      setBookingNow(new Date());
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -468,7 +474,7 @@ function NewAppointmentForm() {
     const earliestAllowedDate = activeClinic.bookingStartDate || BOOKING_START_DATE;
     if (serviceExceptionOnly) {
       for (const serviceException of serviceExceptions) {
-        if (serviceException.exceptionDate < earliestAllowedDate) continue;
+        if (serviceException.exceptionDate < earliestAllowedDate || !isClinicDayBookable(serviceException.exceptionDate, activeClinic.workingHours, bookingNow)) continue;
         const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
         const dayOfWeek = exceptionDateObj.getUTCDay();
         const [, mm, dd] = serviceException.exceptionDate.split('-');
@@ -500,6 +506,9 @@ function NewAppointmentForm() {
     // filter below, so the list still shows 14 bookable days whenever
     // the window has them.
     for (const dateStr of rangeDates) {
+      // A past day never shows, even when not fully booked, and today
+      // hides once the clinic's working hours end (Ahmed 2026-12-15).
+      if (!isClinicDayBookable(dateStr, activeClinic.workingHours, bookingNow)) continue;
       const d = new Date(`${dateStr}T12:00:00`);
       const dayOfWeek = d.getDay();
       const [, mm, dd] = dateStr.split('-');
@@ -540,7 +549,7 @@ function NewAppointmentForm() {
     // Keep regular clinic dates, but append a distant service exception so it
     // is visible even when it falls outside the normal 180-day list.
     for (const serviceException of serviceExceptions) {
-      if (serviceException.exceptionDate < earliestAllowedDate || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
+      if (serviceException.exceptionDate < earliestAllowedDate || !isClinicDayBookable(serviceException.exceptionDate, activeClinic.workingHours, bookingNow) || dates.some((d) => d.dateStr === serviceException.exceptionDate)) continue;
       const exceptionDateObj = new Date(`${serviceException.exceptionDate}T12:00:00Z`);
       const dayOfWeek = exceptionDateObj.getUTCDay();
       const [, mm, dd] = serviceException.exceptionDate.split('-');
@@ -565,7 +574,7 @@ function NewAppointmentForm() {
     }
 
     return dates;
-  }, [activeClinic, activeService, clinicSchedules, bookingToday, serviceExceptions]);
+  }, [activeClinic, activeService, clinicSchedules, bookingToday, bookingNow, serviceExceptions]);
 
   // Drop fully-booked days from the dropdown (Ahmed 2026-12-09): a day
   // hides when the selected service is full that day or the whole clinic

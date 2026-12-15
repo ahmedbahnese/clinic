@@ -6,6 +6,7 @@ import {
   getLatestClinicBookingDate,
   getClinicInstructionLines,
   isBeforeClinicBookingStartDate,
+  isClinicDayBookable,
   splitInstructionLines,
 } from './clinicBooking.ts';
 
@@ -46,6 +47,36 @@ test('Clinics without a clinic-specific date retain the existing platform date r
   assert.equal(dates[0], PLATFORM_START);
   assert.equal(dates.at(-1), '2027-06-12');
   assert.equal(dates.length, 181);
+});
+
+test('After launch a past day never appears, even when it was not fully booked', () => {
+  // Ahmed 2026-12-15: launch day 14/12 must vanish from the list on 15/12.
+  const dates = getClinicBookingDateRange('2026-12-15', PLATFORM_START);
+  assert.equal(dates[0], '2026-12-15');
+  assert.ok(!dates.includes('2026-12-14'));
+  assert.ok(dates.every((date) => date >= '2026-12-15'));
+  // The window rolls with today instead of staying anchored to launch.
+  assert.equal(dates.at(-1), '2027-06-13');
+});
+
+test('A past day is not bookable; tomorrow is; today depends on clinic hours', () => {
+  const hours = '08:30-14:00';
+  // 2026-12-15 10:00 Cairo (UTC+2 in winter) — clinic still open.
+  const morning = new Date('2026-12-15T08:00:00Z');
+  assert.equal(isClinicDayBookable('2026-12-14', hours, morning), false, 'yesterday hides');
+  assert.equal(isClinicDayBookable('2026-12-15', hours, morning), true, 'today before closing shows');
+  assert.equal(isClinicDayBookable('2026-12-16', hours, morning), true, 'tomorrow shows');
+  // 2026-12-15 13:32 Cairo — working hours (until 14:00) not over yet.
+  assert.equal(isClinicDayBookable('2026-12-15', hours, new Date('2026-12-15T11:32:00Z')), true);
+  // 2026-12-15 14:00 Cairo exactly — hours ended, today hides too.
+  assert.equal(isClinicDayBookable('2026-12-15', hours, new Date('2026-12-15T12:00:00Z')), false);
+  // Evening: today hidden, tomorrow still bookable.
+  const evening = new Date('2026-12-15T18:00:00Z');
+  assert.equal(isClinicDayBookable('2026-12-15', hours, evening), false);
+  assert.equal(isClinicDayBookable('2026-12-16', hours, evening), true);
+  // Unparsable hours fall back to the verified 14:00 closing.
+  assert.equal(isClinicDayBookable('2026-12-15', '', evening), false);
+  assert.equal(isClinicDayBookable('not-a-date', hours, morning), false);
 });
 
 test('The server-side minimum-date check blocks earlier days but allows the first and later days', () => {

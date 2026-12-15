@@ -12,9 +12,13 @@ function latestDate(...dates: string[]): string {
 
 /**
  * Returns the date range shown by the booking form.
- * Clinics without a clinic-specific start date keep the existing fixed launch
- * window. Clinics with one use the regular rolling 180-day horizon, but never
- * expose a day earlier than their configured first appointment date.
+ * The window NEVER exposes a past day (Ahmed 2026-12-15: «اليوم اللي عدى
+ * حتى لو مش مكتمل الحجز يختفي»): it starts at the latest of today
+ * (Africa/Cairo, supplied by the caller), the platform launch date and the
+ * clinic's own first appointment date, and rolls 180 days from the later
+ * of today / launch. Before launch this reproduces the old fixed window
+ * exactly; after launch yesterday simply falls out of the list even when
+ * it was not fully booked.
  * (The old 30-day cap was removed 2026-12-03; the window is now 180 days
  * for every bookable service, matching the six-months note in the form.)
  */
@@ -29,8 +33,11 @@ export function getClinicBookingDateRange(
 
   const startDate = clinicStartDate
     ? latestDate(today, platformStartDate, clinicStartDate)
-    : platformStartDate;
-  const endDate = addCalendarDays(clinicStartDate ? today : platformStartDate, horizonDays);
+    : latestDate(today, platformStartDate);
+  const endDate = addCalendarDays(
+    clinicStartDate ? today : latestDate(today, platformStartDate),
+    horizonDays
+  );
   if (startDate > endDate) return [];
 
   const dates: string[] = [];
@@ -52,6 +59,55 @@ export function isBeforeClinicBookingStartDate(appointmentDate: string, clinicSt
     ISO_DATE_PATTERN.test(clinicStartDate) &&
     appointmentDate < clinicStartDate
   );
+}
+
+/** Current date (YYYY-MM-DD) and minutes-since-midnight in Africa/Cairo. */
+export function getCairoNowParts(now: Date = new Date()): { date: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '00';
+  return {
+    date: `${get('year')}-${get('month')}-${get('day')}`,
+    minutes: Number(get('hour')) * 60 + Number(get('minute')),
+  };
+}
+
+/**
+ * Closing minute-of-day from a clinic working-hours string ('08:30-14:00').
+ * Falls back to 14:00 — the verified closing time of every clinic — when
+ * the stored value cannot be parsed, so today still hides after hours
+ * instead of staying bookable all evening.
+ */
+export function getClinicClosingMinutes(workingHours?: string | null): number {
+  const match = /(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/.exec(workingHours ?? '');
+  if (!match) return 14 * 60;
+  const closes = Number(match[3]) * 60 + Number(match[4]);
+  return closes > 0 && closes <= 24 * 60 ? closes : 14 * 60;
+}
+
+/**
+ * Whether a day may still be offered for online booking (Ahmed
+ * 2026-12-15): a past day (Africa/Cairo) never shows — even when it was
+ * not fully booked — and today hides once the clinic's working hours
+ * have ended; before closing today stays visible as before.
+ */
+export function isClinicDayBookable(
+  dateStr: string,
+  workingHours?: string | null,
+  now: Date = new Date()
+): boolean {
+  if (!ISO_DATE_PATTERN.test(dateStr)) return false;
+  const cairo = getCairoNowParts(now);
+  if (dateStr < cairo.date) return false;
+  if (dateStr > cairo.date) return true;
+  return cairo.minutes < getClinicClosingMinutes(workingHours);
 }
 
 /** Bookable services accept advance bookings for up to one year. */

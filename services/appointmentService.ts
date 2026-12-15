@@ -1363,6 +1363,17 @@ class AppointmentServiceStore {
 
     const todayCairo = getTodayCairoDateString();
 
+    // A past day can never be booked (Ahmed 2026-12-15), even when it
+    // was not fully booked. Today stays allowed here: staff walk-in
+    // registration is same-day by design, and the online-booking
+    // action additionally closes today after the clinic's hours.
+    if (input.appointmentDate < todayCairo) {
+      return {
+        success: false,
+        error: 'هذا اليوم انتهى ولا يمكن الحجز فيه. يرجى اختيار يوم قادم من القائمة.',
+      };
+    }
+
     // Check schedule overrides, closures, and capacity from clinic_schedules (Precedence rule)
     let effectiveCapacity = clinic.maxDailySlots;
     let weeklyClosed = false;
