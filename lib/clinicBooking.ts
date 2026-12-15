@@ -155,3 +155,187 @@ export function getClinicInstructionLines(instructions: string, hideFirstAgeRule
     (line) => !(hideFirstAgeRule && /^1[.)]\s*/.test(line))
   );
 }
+
+/**
+ * Available-date list for the staff walk-in (quick reception) booking —
+ * Ahmed 2026-12-15: «خلي الحجز الحضوري يظهر الأيام المتاحة زي قواعد
+ * الحجز العادي ويخفي اللي اكتمل واللي عدي». The walk-in form used a
+ * free calendar input plus a blind weekly-working-days check that ignored
+ * exceptions, so an exception day falling on a weekly day off (e.g. GI
+ * follow-up Mon 2027-02-22, clinic works Tue/Sat) was rejected in the UI
+ * before ever reaching the server.
+ *
+ * This mirrors the public booking form's candidate rules exactly: clinic
+ * working days + schedule exceptions (extra opening days with their own
+ * capacity, closures hidden) + service exception days; an exceptionOnly
+ * service shows only its exception day(s); a walk-in-only (direct
+ * attendance) service shows today only. Past days never show, today hides
+ * once clinic hours end (same-day attendance during hours stays), and a
+ * fully-booked day hides when live counts are supplied — on a service
+ * exception date the exception capacity is the ONLY limit (Ahmed
+ * 2026-12-09), so the clinic count never hides that day for the service.
+ * Counts are aggregate-only; null counts fail open (day stays visible)
+ * because the atomic RPC still enforces capacity at submit.
+ */
+export interface AvailableBookingDate {
+  dateStr: string;
+  label: string;
+  maxCapacity: number;
+  clinicCapacity: number;
+  serviceCapacity: number;
+  hasServiceException: boolean;
+  isException: boolean;
+}
+
+export interface AvailableDatesClinic {
+  daysOfWeek?: number[] | null;
+  maxDailySlots: number;
+  workingHours?: string | null;
+  bookingStartDate?: string;
+}
+
+export interface AvailableDatesService {
+  id: string;
+  maxDailyCapacity?: number | null;
+  exceptionDate?: string;
+  exceptionCapacity?: number;
+  exceptionOnly?: boolean;
+  isWalkInOnly?: boolean;
+  exceptions?: { exceptionDate: string; exceptionCapacity?: number }[];
+}
+
+export interface AvailableDatesSchedule {
+  scheduleDate: string;
+  isClosed: boolean;
+  maxCapacity?: number | null;
+}
+
+export type AvailableDatesCounts = Record<
+  string,
+  { clinicBooked: number; services: Record<string, number> }
+>;
+
+const ARABIC_DAY_NAMES = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+
+export function buildAvailableBookingDates(input: {
+  clinic: AvailableDatesClinic;
+  service?: AvailableDatesService | null;
+  schedules?: AvailableDatesSchedule[];
+  counts?: AvailableDatesCounts | null;
+  platformStartDate: string;
+  now?: Date;
+  horizonDays?: number;
+}): AvailableBookingDate[] {
+  const { clinic, service, platformStartDate } = input;
+  const schedules = input.schedules ?? [];
+  const now = input.now ?? new Date();
+  const today = getCairoNowParts(now).date;
+  const earliestAllowedDate = clinic.bookingStartDate || platformStartDate;
+  const allowedDays =
+    clinic.daysOfWeek && clinic.daysOfWeek.length > 0 ? clinic.daysOfWeek : [0, 1, 2, 3, 4, 6];
+
+  const serviceExceptions = service?.exceptions?.length
+    ? service.exceptions
+    : service?.exceptionDate
+      ? [{ exceptionDate: service.exceptionDate, exceptionCapacity: service.exceptionCapacity }]
+      : [];
+  const serviceExceptionOnly = Boolean(service?.exceptionOnly && serviceExceptions.length > 0);
+
+  const labelFor = (dateStr: string, maxCapacity: number, isException: boolean, suffix = '') => {
+    const dayOfWeek = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
+    const [, mm, dd] = dateStr.split('-');
+    return `${ARABIC_DAY_NAMES[dayOfWeek]} (${dd}/${mm})${isException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض${suffix}`;
+  };
+
+  const buildEntry = (
+    dateStr: string,
+    schedule: AvailableDatesSchedule | undefined,
+    serviceException: { exceptionDate: string; exceptionCapacity?: number } | undefined,
+    suffix = ''
+  ): AvailableBookingDate => {
+    const maxCapacity =
+      serviceException?.exceptionCapacity ?? schedule?.maxCapacity ?? clinic.maxDailySlots;
+    return {
+      dateStr,
+      label: labelFor(dateStr, maxCapacity, Boolean(schedule || serviceException), suffix),
+      maxCapacity,
+      clinicCapacity: schedule?.isClosed ? 0 : (schedule?.maxCapacity ?? clinic.maxDailySlots),
+      serviceCapacity:
+        serviceException?.exceptionCapacity ?? service?.maxDailyCapacity ?? clinic.maxDailySlots,
+      hasServiceException: Boolean(serviceException),
+      isException: Boolean(schedule || serviceException),
+    };
+  };
+
+  const isOpenOn = (dateStr: string): boolean => {
+    const schedule = schedules.find((s) => s.scheduleDate === dateStr);
+    if (schedule) return !schedule.isClosed;
+    return allowedDays.includes(new Date(`${dateStr}T12:00:00Z`).getUTCDay());
+  };
+
+  const candidates: AvailableBookingDate[] = [];
+
+  if (service?.isWalkInOnly) {
+    // Direct-attendance service: today only, during clinic hours, and only
+    // when the clinic is actually open today (working day, an extra-opening
+    // schedule exception, or a service exception today).
+    const schedule = schedules.find((s) => s.scheduleDate === today);
+    const serviceException = serviceExceptions.find((e) => e.exceptionDate === today);
+    if (
+      isClinicDayBookable(today, clinic.workingHours, now) &&
+      (isOpenOn(today) || serviceException) &&
+      !schedule?.isClosed
+    ) {
+      candidates.push(buildEntry(today, schedule, serviceException, ' — حضور مباشر'));
+    }
+  } else if (serviceExceptionOnly) {
+    for (const serviceException of serviceExceptions) {
+      const dateStr = serviceException.exceptionDate;
+      if (dateStr < earliestAllowedDate) continue;
+      if (!isClinicDayBookable(dateStr, clinic.workingHours, now)) continue;
+      const schedule = schedules.find((s) => s.scheduleDate === dateStr);
+      if (schedule?.isClosed) continue;
+      candidates.push(buildEntry(dateStr, schedule, serviceException));
+    }
+  } else {
+    const rangeDates = getClinicBookingDateRange(
+      today,
+      platformStartDate,
+      clinic.bookingStartDate,
+      input.horizonDays ?? 180
+    );
+    for (const dateStr of rangeDates) {
+      if (!isClinicDayBookable(dateStr, clinic.workingHours, now)) continue;
+      const schedule = schedules.find((s) => s.scheduleDate === dateStr);
+      const serviceException = serviceExceptions.find((e) => e.exceptionDate === dateStr);
+      if (schedule?.isClosed) continue;
+      if (isOpenOn(dateStr) || serviceException) {
+        candidates.push(buildEntry(dateStr, schedule, serviceException));
+      }
+    }
+    // Append a distant service exception day so it stays visible even
+    // outside the normal window (same as the public booking form).
+    for (const serviceException of serviceExceptions) {
+      const dateStr = serviceException.exceptionDate;
+      if (dateStr < earliestAllowedDate) continue;
+      if (!isClinicDayBookable(dateStr, clinic.workingHours, now)) continue;
+      if (candidates.some((d) => d.dateStr === dateStr)) continue;
+      const schedule = schedules.find((s) => s.scheduleDate === dateStr);
+      if (schedule?.isClosed) continue;
+      candidates.push(buildEntry(dateStr, schedule, serviceException));
+    }
+  }
+
+  candidates.sort((a, b) => (a.dateStr < b.dateStr ? -1 : a.dateStr > b.dateStr ? 1 : 0));
+
+  // Hide fully-booked days when live counts are known (fail-open on null).
+  const counts = input.counts;
+  if (!counts) return candidates;
+  return candidates.filter((date) => {
+    const day = counts[date.dateStr];
+    if (!day) return true;
+    if (!date.hasServiceException && day.clinicBooked >= date.clinicCapacity) return false;
+    if (service?.isWalkInOnly || !service?.id) return true;
+    return (day.services[service.id] ?? 0) < date.serviceCapacity;
+  });
+}

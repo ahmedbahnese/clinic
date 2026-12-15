@@ -56,7 +56,7 @@ import { getStatusDisplay, formatArabicDate, formatLocalDate, isTodayLocalDate, 
 import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, rosterImageFileName, downloadRosterPdf, rosterPdfFileName, rosterReceiptsPdfFileName, deliverRosterFile } from '@/lib/printRoster';
 import { captureReceiptImage, createMultiReceiptPdf, loadReceiptImage, type ReceiptCapture } from '@/lib/receiptPdf';
 import { getBschLogoDataUrl } from '@/lib/logoDataUrl';
-import { getClinicBookingDateRange, formatClinicBookingStartDate } from '@/lib/clinicBooking';
+import { getClinicBookingDateRange, formatClinicBookingStartDate, buildAvailableBookingDates, type AvailableDatesCounts } from '@/lib/clinicBooking';
 
 function formatSafeDateTime(dateStr?: string | null): string {
   if (!dateStr || typeof dateStr !== 'string') return '—';
@@ -249,6 +249,8 @@ export default function StaffDashboardPage() {
   const [walkInSubmitting, setWalkInSubmitting] = useState(false);
   const [walkInError, setWalkInError] = useState<string | null>(null);
   const [walkInServicesList, setWalkInServicesList] = useState<ClinicService[]>([]);
+  const [walkInSchedules, setWalkInSchedules] = useState<ClinicScheduleException[]>([]);
+  const [walkInCounts, setWalkInCounts] = useState<AvailableDatesCounts | null>(null);
   const [walkInSuccessReceipt, setWalkInSuccessReceipt] = useState<Appointment | null>(null);
 
   // Queue Receipt Modal State (عرض الإيصال)
@@ -445,6 +447,115 @@ export default function StaffDashboardPage() {
       active = false;
     };
   }, [walkInClinicId]);
+
+  // Walk-in: load schedule exceptions (closures / extra openings) for the
+  // selected clinic — same source the booking form and transfer use.
+  useEffect(() => {
+    if (!showWalkInModal || !walkInClinicId) return;
+    let active = true;
+    setWalkInSchedules([]);
+    async function loadWalkInSchedules() {
+      try {
+        const res = await fetch(`/api/clinics/${walkInClinicId}/schedules`);
+        const data = await res.json();
+        if (active && data.schedules) setWalkInSchedules(data.schedules);
+      } catch {
+        if (active) setWalkInSchedules([]);
+      }
+    }
+    loadWalkInSchedules();
+    return () => {
+      active = false;
+    };
+  }, [showWalkInModal, walkInClinicId]);
+
+  // Walk-in: live aggregate counts so fully-booked days hide from the date
+  // list (Ahmed 2026-12-15: same rules as normal booking). Counts only —
+  // never patient data. Fail-open while loading; the RPC still guards.
+  useEffect(() => {
+    if (!showWalkInModal || !walkInClinicId) return;
+    let active = true;
+    setWalkInCounts(null);
+    const clinic = clinics.find((c) => c.id === walkInClinicId);
+    const service = walkInServicesList.find((s) => s.id === walkInServiceId);
+    const today = getTodayCairoDateString();
+    const rangeDates = getClinicBookingDateRange(today, BOOKING_START_DATE, clinic?.bookingStartDate, 180);
+    let from = rangeDates[0] || today;
+    let to = rangeDates.at(-1) || today;
+    const exceptionDates = (service?.exceptions?.length
+      ? service.exceptions.map((e) => e.exceptionDate)
+      : service?.exceptionDate
+        ? [service.exceptionDate]
+        : []
+    ).filter((d) => d >= today);
+    for (const d of exceptionDates) {
+      if (d < from) from = d;
+      if (d > to) to = d;
+    }
+    // Endpoint caps the range at 370 days; a farther exception day gets its
+    // own single-day fetch merged in.
+    const spanDays = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+    const ranges: [string, string][] = spanDays <= 370 ? [[from, to]] : [[from, rangeDates.at(-1) || from]];
+    if (spanDays > 370) {
+      for (const d of exceptionDates) if (d > (rangeDates.at(-1) || from)) ranges.push([d, d]);
+    }
+    async function loadWalkInCounts() {
+      try {
+        const merged: AvailableDatesCounts = {};
+        for (const [rangeFrom, rangeTo] of ranges) {
+          const res = await fetch(
+            `/api/clinics/${walkInClinicId}/availability-range?from=${rangeFrom}&to=${rangeTo}`,
+            { cache: 'no-store' }
+          );
+          const data = await res.json();
+          if (data.success && data.days) Object.assign(merged, data.days);
+        }
+        if (active) setWalkInCounts(merged);
+      } catch {
+        if (active) setWalkInCounts(null);
+      }
+    }
+    loadWalkInCounts();
+    return () => {
+      active = false;
+    };
+    // clinics/walkInServicesList read for the selected clinic/service only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showWalkInModal, walkInClinicId, walkInServiceId]);
+
+  // Walk-in available dates: SAME rules as the public booking form
+  // (working days + schedule/service exceptions, exceptionOnly days only,
+  // walk-in-only today only, past/full days hidden, today hides after
+  // clinic hours). Replaces the free calendar input whose blind
+  // working-days check rejected exception days on a weekly day off.
+  const walkInAvailableDates = useMemo(() => {
+    const clinic = clinics.find((c) => c.id === walkInClinicId);
+    if (!clinic) return [];
+    const service = walkInServicesList.find((s) => s.id === walkInServiceId) || null;
+    return buildAvailableBookingDates({
+      clinic,
+      service,
+      schedules: walkInSchedules,
+      counts: walkInCounts,
+      platformStartDate: BOOKING_START_DATE,
+    });
+  }, [clinics, walkInClinicId, walkInServicesList, walkInServiceId, walkInSchedules, walkInCounts]);
+
+  // Keep the chosen walk-in date inside the available list: prefer today
+  // (reception default), otherwise the first available day; clear when the
+  // list empties so a hidden/stale date can never be submitted.
+  useEffect(() => {
+    if (!showWalkInModal) return;
+    if (walkInAvailableDates.length === 0) {
+      if (walkInAppointmentDate) setWalkInAppointmentDate('');
+      return;
+    }
+    if (!walkInAvailableDates.some((d) => d.dateStr === walkInAppointmentDate)) {
+      const today = getTodayCairoDateString();
+      const preferred = walkInAvailableDates.find((d) => d.dateStr === today);
+      setWalkInAppointmentDate((preferred || walkInAvailableDates[0]).dateStr);
+    }
+  }, [showWalkInModal, walkInAvailableDates, walkInAppointmentDate]);
 
   // Load real services for the transfer target clinic
   useEffect(() => {
@@ -1036,16 +1147,28 @@ export default function StaffDashboardPage() {
     const token = localStorage.getItem('bsch_staff_token');
     if (!token) return;
 
-    const chosenDate = walkInAppointmentDate || formatLocalDate();
-
     if (!walkInServiceId) {
       setWalkInError('يرجى اختيار خدمة فعلية تابعة للعيادة قبل تسجيل الحجز الحضوري.');
       return;
     }
 
+    // The date comes from the available-days list (same rules as normal
+    // booking: working days + schedule/service exceptions, full/past days
+    // hidden). An exception day on a weekly day off is valid here — the
+    // old blind working-days check rejected exactly those days.
+    const chosenDate = walkInAppointmentDate;
+    if (!chosenDate || !walkInAvailableDates.some((d) => d.dateStr === chosenDate)) {
+      setWalkInError(
+        walkInAvailableDates.length === 0
+          ? 'لا توجد أيام متاحة للحجز في هذه العيادة حالياً (الأيام مكتملة أو العيادة مغلقة).'
+          : 'اليوم المختار لم يعد متاحاً (اكتمل الحجز فيه أو أُغلقت العيادة). يرجى اختيار يوم آخر من القائمة.'
+      );
+      return;
+    }
+
     // Direct-attendance services can only be registered on the current day.
     const chosenService = walkInServicesList.find((service) => service.id === walkInServiceId);
-    if (chosenService?.isWalkInOnly && chosenDate !== formatLocalDate()) {
+    if (chosenService?.isWalkInOnly && chosenDate !== getTodayCairoDateString()) {
       setWalkInError('خدمة الحضور المباشر تُسجل في نفس اليوم فقط.');
       return;
     }
@@ -1056,15 +1179,6 @@ export default function StaffDashboardPage() {
       return;
     }
     const derivedAge = dobCheck.age?.formatted || '';
-    // Check clinic working days
-    const currentClinic = clinics.find((c) => c.id === walkInClinicId);
-    if (currentClinic && currentClinic.daysOfWeek && currentClinic.daysOfWeek.length > 0) {
-      const dayOfWeek = new Date(chosenDate + 'T00:00:00Z').getUTCDay();
-      if (!currentClinic.daysOfWeek.includes(dayOfWeek)) {
-        setWalkInError('تنبيه: العيادة المختارة لا تعمل في هذا اليوم وفقاً لجدول العمل الأسبوعي.');
-        return;
-      }
-    }
 
     setWalkInSubmitting(true);
     try {
@@ -4042,19 +4156,34 @@ export default function StaffDashboardPage() {
                 </select>
               </div>
 
-              {/* Date Selection: Today or Future Date */}
+              {/* Date Selection: available days only, same rules as normal
+                  booking (exceptions included, full/past days hidden) */}
               <div>
                 <label className="block text-xs font-bold text-[#163C3A] mb-1">
-                  تاريخ الكشف (اليوم أو تاريخ مستقبلي) <span className="text-red-500">*</span>
+                  تاريخ الكشف (الأيام المتاحة) <span className="text-red-500">*</span>
                 </label>
-                <input
-                  type="date"
-                  min={formatLocalDate()}
-                  max={walkInServicesList.find((service) => service.id === walkInServiceId)?.isWalkInOnly ? formatLocalDate() : undefined}
-                  value={walkInAppointmentDate || formatLocalDate()}
+                <select
+                  value={walkInAppointmentDate}
                   onChange={(e) => setWalkInAppointmentDate(e.target.value)}
-                  className="w-full px-3 py-2.5 rounded-xl border border-[#E2E8EE] text-sm font-bold text-[#124E4A] bg-white focus:border-[#087F78]"
-                />
+                  required
+                  disabled={walkInAvailableDates.length === 0}
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E2E8EE] text-sm font-bold text-[#124E4A] bg-white focus:border-[#087F78] disabled:opacity-60"
+                >
+                  {walkInAvailableDates.length === 0 ? (
+                    <option value="">لا توجد أيام متاحة حالياً</option>
+                  ) : (
+                    walkInAvailableDates.map((d) => (
+                      <option key={d.dateStr} value={d.dateStr}>
+                        {d.label} — {formatClinicBookingStartDate(d.dateStr)}
+                      </option>
+                    ))
+                  )}
+                </select>
+                {walkInAvailableDates.length === 0 && (
+                  <span className="block text-[11px] text-red-600 mt-1 font-bold">
+                    لا توجد أيام متاحة للحجز في هذه العيادة حالياً (الأيام مكتملة أو العيادة مغلقة).
+                  </span>
+                )}
                 {walkInServicesList.find((service) => service.id === walkInServiceId)?.isWalkInOnly && (
                   <span className="block text-[11px] text-amber-700 mt-1 font-bold">خدمة حضور مباشر: الحجز متاح لليوم الحالي فقط.</span>
                 )}
@@ -4067,7 +4196,7 @@ export default function StaffDashboardPage() {
                     .join('، ');
                   return workingDaysStr ? (
                     <span className="block text-[11px] text-teal-700 mt-1">
-                      أيام عمل العيادة الرسمية: <strong>{workingDaysStr}</strong>
+                      أيام عمل العيادة الرسمية: <strong>{workingDaysStr}</strong> — وأيام التشغيل الاستثنائي تظهر في القائمة أيضاً.
                     </span>
                   ) : null;
                 })()}
@@ -4130,8 +4259,8 @@ export default function StaffDashboardPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={walkInSubmitting}
-                  className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#087F78] hover:bg-[#066560] text-white shadow-xs cursor-pointer flex items-center gap-1.5"
+                  disabled={walkInSubmitting || walkInAvailableDates.length === 0}
+                  className="px-5 py-2.5 rounded-xl text-xs font-bold bg-[#087F78] hover:bg-[#066560] text-white shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {walkInSubmitting ? (
                     <>
