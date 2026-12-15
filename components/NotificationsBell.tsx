@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bell, BellOff, BellRing, Check, CheckCheck, Trash2, X } from 'lucide-react';
+import { Bell, BellOff, Check, CheckCheck, Trash2, X } from 'lucide-react';
 import {
   badgeLabel,
   formatRelativeTimeAr,
@@ -20,7 +20,7 @@ import {
   type AnnouncementItem,
   type PushOptInState,
 } from '@/lib/notifications';
-import { getPushOptInState, subscribeToPush, unsubscribeFromPush } from '@/lib/pushClient';
+import { getPushOptInState, subscribeToPush } from '@/lib/pushClient';
 
 // The header renders the bell twice (desktop + mobile controls); this event
 // keeps both instances' badges in sync after read/delete changes.
@@ -154,43 +154,17 @@ export function NotificationsBell() {
     }
   };
 
-  const handleUnsubscribe = async () => {
-    setBusy(true);
-    setFeedback('');
-    try {
-      const result = await unsubscribeFromPush();
-      if (!result.ok) setFeedback(result.error);
-      await refreshOptInState();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const visible = visibleAnnouncements(announcements, deletedIds);
   const unread = unreadCount(announcements, readIds, deletedIds);
   const label = badgeLabel(unread);
   const readSet = new Set(readIds);
 
   const renderOptInSection = () => {
-    if (optInState === null) return null;
+    // Once notifications are enabled the whole opt-in section disappears:
+    // no "enabled" label and no disable button (owner request 2026-12-15).
+    if (optInState === null || optInState === 'subscribed') return null;
     return (
       <div className="border-b border-[#E2E8EE] bg-[#F0F7F6] px-4 py-3">
-        {optInState === 'subscribed' && (
-          <div className="flex items-center justify-between gap-3">
-            <p className="flex items-center gap-2 text-xs font-bold text-[#087F78]">
-              <BellRing className="h-4 w-4 shrink-0" aria-hidden="true" />
-              الإشعارات مفعّلة على هذا الجهاز
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleUnsubscribe()}
-              disabled={busy}
-              className="shrink-0 rounded-full border border-[#79C7C1] bg-white px-3 py-1.5 text-xs font-bold text-[#087F78] transition hover:bg-[#087F78] hover:text-white disabled:opacity-60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#087F78]"
-            >
-              {busy ? 'جارٍ الإيقاف…' : 'إيقاف'}
-            </button>
-          </div>
-        )}
         {optInState === 'not-subscribed' && (
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs leading-5 text-[#294B49]">

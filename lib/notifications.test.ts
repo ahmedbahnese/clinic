@@ -222,3 +222,14 @@ test('push client runs the full subscribe/unsubscribe flow', () => {
   assert.match(src, /fetch\('\/api\/notifications\/subscribe', \{\s*method: 'POST'/);
   assert.match(src, /method: 'DELETE'/);
 });
+
+test('bell opt-in section disappears once subscribed, with no disable button', () => {
+  const src = read('components/NotificationsBell.tsx');
+  assert.match(src, /optInState === 'subscribed'\) return null/);
+  assert.doesNotMatch(src, /الإشعارات مفعّلة على هذا الجهاز/);
+  assert.doesNotMatch(src, /unsubscribeFromPush/);
+  assert.doesNotMatch(src, /جارٍ الإيقاف/);
+  // Enable path and failure feedback stay for not-subscribed / denied states.
+  assert.match(src, /فعّل الإشعارات على جهازك/);
+  assert.match(src, /optInState === 'denied'/);
+});
