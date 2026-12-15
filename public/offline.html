@@ -6,21 +6,63 @@
     <meta name="theme-color" content="#087F78" />
     <title>لا يوجد اتصال — عيادات مستشفى الأطفال التخصصي</title>
     <style>
-      :root { color-scheme: light; font-family: system-ui, sans-serif; background: #f6f9fb; color: #163c3a; }
-      body { min-height: 100vh; margin: 0; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
-      main { width: min(100%, 440px); padding: 32px; border: 1px solid #dce8e7; border-radius: 24px; background: white; text-align: center; box-shadow: 0 16px 48px #163c3a12; }
-      img { width: 96px; height: 96px; object-fit: contain; margin-bottom: 12px; }
-      h1 { margin: 0 0 12px; font-size: 1.35rem; }
-      p { margin: 0 0 22px; color: #52666b; line-height: 1.8; }
-      button, a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; background: #087f78; color: white; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+      :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: #f6f9fb; color: #163c3a; }
+      header { position: sticky; top: 0; z-index: 40; background: rgba(255,255,255,.92); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(226,232,238,.8); box-shadow: 0 1px 4px rgba(18,78,74,.03); }
+      .bar { max-width: 1100px; margin: 0 auto; padding: 0 16px; min-height: 80px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; padding: 4px; }
+      .brand img { height: 60px; width: auto; object-fit: contain; }
+      .brand .name { font-weight: 800; color: #124e4a; line-height: 1.5; font-size: .95rem; }
+      .brand .sub { font-size: .78rem; color: #5a6b82; font-weight: 600; }
+      nav { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-bottom: 10px; }
+      nav a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 16px; border-radius: 999px; font-size: .9rem; font-weight: 600; color: #163c3a; text-decoration: none; }
+      nav a:hover { background: #f0f7f6; color: #087f78; }
+      nav a.staff { border: 1px solid rgba(226,232,240,.9); font-size: .78rem; color: #5a6b82; }
+      main { flex: 1; display: grid; place-items: center; padding: 28px 20px; }
+      .card { width: min(100%, 460px); padding: 36px 30px; border: 1px solid #dce8e7; border-radius: 24px; background: #fff; text-align: center; box-shadow: 0 16px 48px rgba(22,60,58,.07); }
+      .badge { width: 76px; height: 76px; margin: 0 auto 16px; border-radius: 50%; background: #f0f7f6; border: 1px solid #b7dcd7; display: grid; place-items: center; }
+      .badge svg { width: 36px; height: 36px; stroke: #087f78; }
+      h1 { margin: 0 0 12px; font-size: 1.4rem; color: #124e4a; }
+      p { margin: 0 0 24px; color: #52666b; line-height: 1.9; }
+      .actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+      button, .home { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 24px; border-radius: 12px; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+      button { border: 0; background: #087f78; color: #fff; box-shadow: 0 2px 8px rgba(8,127,120,.25); }
+      .home { border: 1px solid #79c7c1; background: #fff; color: #087f78; }
+      footer { padding: 18px 16px 26px; text-align: center; color: #5a6b82; font-size: .82rem; font-weight: 600; }
     </style>
   </head>
   <body>
+    <header>
+      <div class="bar">
+        <a class="brand" href="/" aria-label="الرئيسية - عيادات مستشفى الأطفال التخصصي بالبحيرة">
+          <img src="/logo-main.png" alt="شعار مستشفى الأطفال التخصصي بالبحيرة - العيادات الخارجية" />
+          <span>
+            <span class="name">عيادات مستشفى الأطفال التخصصي</span><br />
+            <span class="sub">العيادات الخارجية — البحيرة</span>
+          </span>
+        </a>
+        <nav aria-label="التنقل الرئيسي">
+          <a href="/">الرئيسية</a>
+          <a href="/appointments/new">حجز موعد</a>
+          <a href="/appointments/track">متابعة حجز</a>
+          <a class="staff" href="/staff/login">بوابة الموظفين</a>
+        </nav>
+      </div>
+    </header>
     <main>
-      <img src="/pwa/icon-192.png" alt="شعار مستشفى الأطفال التخصصي" />
-      <h1>لا يوجد اتصال بالإنترنت</h1>
-      <p>تعذر الاتصال بالموقع الآن. يرجى التحقق من الشبكة ثم إعادة المحاولة. لا يمكن إجراء الحجز أو عرض البيانات دون اتصال.</p>
-      <button type="button" onclick="location.reload()">إعادة المحاولة</button>
+      <section class="card">
+        <div class="badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        </div>
+        <h1>لا يوجد اتصال بالإنترنت</h1>
+        <p>الصفحة دي محتاجة اتصال عشان تعرض بيانات حقيقية محدثة، فمش هنعرض أي بيانات قديمة. الصفحة الرئيسية وصفحات العيادات والحجز شغالة من التطبيق، وارجع هنا أول ما النت يرجع.</p>
+        <div class="actions">
+          <button type="button" onclick="location.reload()">إعادة المحاولة</button>
+          <a class="home" href="/">الصفحة الرئيسية</a>
+        </div>
+      </section>
     </main>
+    <footer>عيادات مستشفى الأطفال التخصصي بالبحيرة — العيادات الخارجية</footer>
   </body>
 </html>

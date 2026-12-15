@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// Offline shell v2, 2026-12-15 (Ahmed approved «نفّذ التخزين الأوفلاين»).
+// Offline shell v3, 2026-12-15 (Ahmed approved «نفّذ التخزين الأوفلاين»).
 //
 // The installed app must open as a real app offline: home, the six clinic
 // pages, and the booking start page are precached (network-first), while
@@ -19,8 +19,8 @@ const bookingPage = fs.readFileSync(
   'utf8',
 );
 
-test('service worker is v2 and precaches only the public shell pages', () => {
-  assert.match(sw, /CACHE_PREFIX\}v2/);
+test('service worker is v3 and precaches only the public shell pages', () => {
+  assert.match(sw, /CACHE_PREFIX\}v3/);
   for (const slug of ['echo', 'dentistry', 'neuro', 'gi', 'nutrition', 'audiology']) {
     assert.ok(sw.includes(`'${slug}'`), `clinic slug ${slug} precached`);
   }
@@ -53,4 +53,21 @@ test('booking page stops offline with a clear message and disabled submit', () =
   assert.ok(bookingPage.includes('محتاج إنترنت لإتمام الحجز'));
   assert.ok(bookingPage.includes('disabled={submitting || isOffline'));
   assert.ok(bookingPage.includes('if (!navigator.onLine)'));
+});
+
+test('public page images are precached and served offline (optimizer URLs)', () => {
+  // CMS images come through /_next/image?url=<supabase>; v2 never matched
+  // them, so home/booking opened offline without images (Ahmed 2026-12-15).
+  assert.ok(sw.includes("url.pathname === '/_next/image'"), 'optimizer images handled');
+  assert.ok(sw.includes('MAX_PRECACHE_IMAGES'), 'image precache capped');
+  assert.ok(sw.includes("keyUrl.searchParams.get('url') === source"), 'any cached width variant serves offline');
+});
+
+test('tracking/staff offline lands on in-app no-connection page', () => {
+  const offline = fs.readFileSync(path.join(root, 'public/offline.html'), 'utf8');
+  assert.ok(sw.includes("request.headers.get('RSC')"), 'client-side navigation handled offline');
+  assert.ok(offline.includes('/logo-main.png'), 'app logo in offline shell');
+  assert.ok(offline.includes('حجز موعد') && offline.includes('متابعة حجز'), 'app navigation in offline shell');
+  assert.ok(offline.includes('لا يوجد اتصال بالإنترنت'), 'clear no-connection message');
+  assert.ok(sw.includes("'/logo-main.png'"), 'logo precached for offline shell');
 });
