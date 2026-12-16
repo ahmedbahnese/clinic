@@ -266,10 +266,37 @@ export function buildAvailableBookingDates(input: {
       : [];
   const serviceExceptionOnly = Boolean(service?.exceptionOnly && serviceExceptions.length > 0);
 
-  const labelFor = (dateStr: string, maxCapacity: number, isException: boolean, suffix = '') => {
+  // Ahmed 2026-12-16: «ضيف المحجوز والمتبقي في الحضوري» — when live
+  // counts for the day are known, the walk-in day label shows booked and
+  // remaining against the SAME capacity the label displays (transfer
+  // dialog wording: «المتبقي X من Y (محجوز Z)»). The booked figure is
+  // the one governed by that capacity: on a service-exception day the
+  // exception capacity limits that service only, so the service's own
+  // booked count is shown; on a regular/schedule day the displayed
+  // capacity is the clinic's, so clinicBooked is shown even when the
+  // selected service has a smaller cap of its own (that cap still hides
+  // the day when full, below). Booked is clamped into [0, capacity] so
+  // booked + remaining always equals the capacity shown and remaining
+  // never goes negative (e.g. an exception day without a set exception
+  // capacity can hold more service bookings than the clinic cap).
+  // Counts unknown (null/loading/missing day) → capacity-only label,
+  // exactly as before (fail-open).
+  const labelFor = (
+    dateStr: string,
+    maxCapacity: number,
+    isException: boolean,
+    suffix = '',
+    bookedCount?: number
+  ) => {
     const dayOfWeek = new Date(`${dateStr}T12:00:00Z`).getUTCDay();
     const [, mm, dd] = dateStr.split('-');
-    return `${ARABIC_DAY_NAMES[dayOfWeek]} (${dd}/${mm})${isException ? ' — تشغيل استثنائي' : ''} — السعة: ${maxCapacity} مريض${suffix}`;
+    const head = `${ARABIC_DAY_NAMES[dayOfWeek]} (${dd}/${mm})${isException ? ' — تشغيل استثنائي' : ''}`;
+    if (bookedCount === undefined) {
+      return `${head} — السعة: ${maxCapacity} مريض${suffix}`;
+    }
+    const booked = Math.min(Math.max(bookedCount, 0), maxCapacity);
+    const remaining = maxCapacity - booked;
+    return `${head} — محجوز ${booked} من ${maxCapacity}، المتبقي ${remaining}${suffix}`;
   };
 
   const buildEntry = (
@@ -280,9 +307,15 @@ export function buildAvailableBookingDates(input: {
   ): AvailableBookingDate => {
     const maxCapacity =
       serviceException?.exceptionCapacity ?? schedule?.maxCapacity ?? clinic.maxDailySlots;
+    const dayCounts = input.counts?.[dateStr];
+    const bookedCount = !dayCounts
+      ? undefined
+      : serviceException && service?.id
+        ? (dayCounts.services[service.id] ?? 0)
+        : dayCounts.clinicBooked;
     return {
       dateStr,
-      label: labelFor(dateStr, maxCapacity, Boolean(schedule || serviceException), suffix),
+      label: labelFor(dateStr, maxCapacity, Boolean(schedule || serviceException), suffix, bookedCount),
       maxCapacity,
       clinicCapacity: schedule?.isClosed ? 0 : (schedule?.maxCapacity ?? clinic.maxDailySlots),
       serviceCapacity:
