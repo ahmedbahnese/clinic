@@ -2,8 +2,8 @@
 
 import { headers } from 'next/headers';
 import { appointmentStore } from '@/services/appointmentService';
-import { normalizeAndValidateEgyptianPhone, validatePatientName, validateGuardianNationalId, validateDateOfBirth } from '@/lib/rules';
-import { isClinicDayBookable } from '@/lib/clinicBooking';
+import { normalizeAndValidateEgyptianPhone, validatePatientName, validateGuardianNationalId, validateDateOfBirth, getTodayCairoDateString } from '@/lib/rules';
+import { isClinicDayBookable, SAME_DAY_PUBLIC_BOOKING_ERROR } from '@/lib/clinicBooking';
 import { checkIpRateLimit } from '@/lib/otp';
 import { verifyTurnstileToken } from '@/lib/turnstile';
 import type { Appointment } from '@/types';
@@ -139,11 +139,23 @@ export async function submitBooking(data: BookingFormData): Promise<{
       };
     }
 
-    // 8b. A past day can never be booked, even when it was not fully
-    // booked, and today closes once the clinic's working hours end
-    // (Ahmed 2026-12-15). The dropdown already hides such days; this is
-    // the server safety net for a stale page or a hand-crafted request.
-    // The atomic RPC also rejects past dates (Africa/Cairo).
+    // 8b. Same-day booking is staff walk-in only (Ahmed 2026-12-16):
+    // the public online booking never accepts today's date
+    // (Africa/Cairo) for any clinic or service, exception days
+    // included. The dropdown no longer offers today; this is the
+    // server safety net for a stale page or a hand-crafted request.
+    // Staff walk-in (POST /api/appointments/walk-in) is a separate
+    // authenticated path and still books same-day as before.
+    if (data.appointmentDate === getTodayCairoDateString()) {
+      return {
+        success: false,
+        error: SAME_DAY_PUBLIC_BOOKING_ERROR,
+      };
+    }
+
+    // 8c. A past day can never be booked, even when it was not fully
+    // booked (Ahmed 2026-12-15). The atomic RPC also rejects past
+    // dates (Africa/Cairo).
     if (!isClinicDayBookable(data.appointmentDate, clinic.workingHours)) {
       return {
         success: false,
