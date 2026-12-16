@@ -198,6 +198,123 @@ test('walk-in-only service: today only during hours, nothing after hours or when
   assert.deepEqual(closed, []);
 });
 
+// Booked/remaining in the walk-in day label — Ahmed 2026-12-16:
+// «ضيف المحجوز والمتبقي في الحضوري». When counts are known the label
+// shows «محجوز B من C، المتبقي R» against the displayed capacity;
+// otherwise it stays capacity-only exactly as before.
+
+test('label: regular day shows clinic booked/remaining against clinic capacity', () => {
+  const dates = buildAvailableBookingDates({
+    clinic: giClinic,
+    // Service cap (10) is smaller than the clinic cap (40): the label
+    // capacity is the clinic's, so the clinic booked figure is shown —
+    // booked + remaining always equals the capacity in the label.
+    service: { id: 'gi-first', maxDailyCapacity: 10 },
+    counts: { '2026-12-15': { clinicBooked: 13, services: { 'gi-first': 4 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  const today = dates.find((d) => d.dateStr === '2026-12-15');
+  assert.ok(today);
+  assert.equal(today.label, 'الثلاثاء (15/12) — محجوز 13 من 40، المتبقي 27');
+});
+
+test('label: schedule extra-opening day shows booked/remaining against schedule capacity', () => {
+  const dates = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'gi-first', maxDailyCapacity: 40 },
+    schedules: [{ scheduleDate: '2026-12-16', isClosed: false, maxCapacity: 10 }],
+    counts: { '2026-12-16': { clinicBooked: 3, services: { 'gi-first': 3 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  const extra = dates.find((d) => d.dateStr === '2026-12-16');
+  assert.ok(extra);
+  assert.equal(extra.label, 'الأربعاء (16/12) — تشغيل استثنائي — محجوز 3 من 10، المتبقي 7');
+});
+
+test('label: exception day shows the service booked/remaining against exception capacity', () => {
+  const dates = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: giFollowUp,
+    // Clinic-wide booked (60) exceeds the clinic cap (40) but the
+    // exception capacity (200) governs this service: its own count shows.
+    counts: { '2027-02-22': { clinicBooked: 60, services: { 'gi-follow-up': 41 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(dates.length, 1);
+  assert.equal(
+    dates[0].label,
+    'الإثنين (22/02) — تشغيل استثنائي — محجوز 41 من 200، المتبقي 159'
+  );
+});
+
+test('label: counts missing or day missing stays capacity-only', () => {
+  const noCounts = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'gi-first', maxDailyCapacity: 40 },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(noCounts[0].label, 'الثلاثاء (15/12) — السعة: 40 مريض');
+  const nullCounts = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'gi-first', maxDailyCapacity: 40 },
+    counts: null,
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(nullCounts[0].label, 'الثلاثاء (15/12) — السعة: 40 مريض');
+  const otherDayOnly = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'gi-first', maxDailyCapacity: 40 },
+    counts: { '2026-12-19': { clinicBooked: 5, services: { 'gi-first': 5 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(otherDayOnly[0].label, 'الثلاثاء (15/12) — السعة: 40 مريض');
+  const counted = otherDayOnly.find((d) => d.dateStr === '2026-12-19');
+  assert.ok(counted);
+  assert.equal(counted.label, 'السبت (19/12) — محجوز 5 من 40، المتبقي 35');
+});
+
+test('label: exception day without exception capacity clamps booked, remaining 0, still listed', () => {
+  // No exceptionCapacity: displayed capacity falls back to the clinic cap
+  // (40) while the service already holds 45 bookings. The day stays
+  // listed (exception days are not hidden by the clinic count) and the
+  // label clamps so booked + remaining = capacity shown.
+  const dates = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: {
+      id: 'gi-follow-up',
+      maxDailyCapacity: 200,
+      exceptionOnly: true,
+      exceptions: [{ exceptionDate: '2027-02-22' }],
+    },
+    counts: { '2027-02-22': { clinicBooked: 45, services: { 'gi-follow-up': 45 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(dates.length, 1);
+  assert.equal(
+    dates[0].label,
+    'الإثنين (22/02) — تشغيل استثنائي — محجوز 40 من 40، المتبقي 0'
+  );
+});
+
+test('label: walk-in-only today shows booked/remaining with direct-attendance suffix', () => {
+  const dates = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'direct', isWalkInOnly: true },
+    counts: { '2026-12-15': { clinicBooked: 39, services: { direct: 2 } } },
+    platformStartDate: PLATFORM_START,
+    now: NOW,
+  });
+  assert.equal(dates.length, 1);
+  assert.equal(dates[0].label, 'الثلاثاء (15/12) — محجوز 39 من 40، المتبقي 1 — حضور مباشر');
+});
+
 test('null counts fail open: every candidate day stays visible', () => {
   const dates = buildAvailableBookingDates({
     clinic: giClinic,
