@@ -93,10 +93,13 @@ export function getClinicClosingMinutes(workingHours?: string | null): number {
 }
 
 /**
- * Whether a day may still be offered for online booking (Ahmed
- * 2026-12-15): a past day (Africa/Cairo) never shows — even when it was
- * not fully booked — and today hides once the clinic's working hours
- * have ended; before closing today stays visible as before.
+ * Whether a day may still be offered for booking (Ahmed 2026-12-15): a
+ * past day (Africa/Cairo) never shows — even when it was not fully
+ * booked — and today hides once the clinic's working hours have ended;
+ * before closing today stays visible. Since 2026-12-16 this predicate
+ * serves the STAFF walk-in list (same-day attendance during hours) and
+ * the public action's past-day safety net; the public online list uses
+ * the stricter isPublicOnlineBookingDate below.
  */
 export function isClinicDayBookable(
   dateStr: string,
@@ -109,6 +112,28 @@ export function isClinicDayBookable(
   if (dateStr > cairo.date) return true;
   return cairo.minutes < getClinicClosingMinutes(workingHours);
 }
+
+/**
+ * Same-day booking is staff walk-in only (Ahmed 2026-12-16: «الحجز في
+ * نفس اليوم لأي عيادة يظهر في الحجز الحضوري فقط من بوابة الموظفين ولا
+ * يظهر في الحجز العام»): the public online booking never offers or
+ * accepts today's date (Africa/Cairo) for any clinic or service —
+ * including a service exception day falling today. The earliest public
+ * date is tomorrow; same-day registration happens in person at
+ * reception through the staff portal, which keeps using
+ * isClinicDayBookable/buildAvailableBookingDates unchanged.
+ */
+export function isPublicOnlineBookingDate(
+  dateStr: string,
+  now: Date = new Date()
+): boolean {
+  if (!ISO_DATE_PATTERN.test(dateStr)) return false;
+  return dateStr > getCairoNowParts(now).date;
+}
+
+/** Public rejection for a same-day online booking attempt. */
+export const SAME_DAY_PUBLIC_BOOKING_ERROR =
+  'الحجز الإلكتروني يبدأ من الغد. لحجز اليوم توجّه للعيادة ويتم التسجيل حضوريًا من موظف الاستقبال.';
 
 /** Bookable services accept advance bookings for up to one year. */
 export function isExtendedBookingService(

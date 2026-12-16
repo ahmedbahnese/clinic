@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
+  buildAvailableBookingDates,
   formatClinicBookingStartDate,
   getClinicBookingDateRange,
   getLatestClinicBookingDate,
   getClinicInstructionLines,
   isBeforeClinicBookingStartDate,
   isClinicDayBookable,
+  isPublicOnlineBookingDate,
+  SAME_DAY_PUBLIC_BOOKING_ERROR,
   splitInstructionLines,
 } from './clinicBooking.ts';
 
@@ -167,4 +172,89 @@ test('getClinicInstructionLines hides the first age rule in flat numbered text t
     '2. خلو الطفل من البرد.',
     '3. التحضير ليلة الاختبار.',
   ]);
+});
+
+// Same-day booking is staff walk-in only (Ahmed 2026-12-16): the public
+// online booking never offers or accepts today for any clinic/service.
+test('Public online booking: today is never offered, tomorrow is', () => {
+  // 2026-12-15 10:00 Cairo (UTC+2 in winter) — clinic still open, yet
+  // today must not be a public date.
+  const morning = new Date('2026-12-15T08:00:00Z');
+  assert.equal(isPublicOnlineBookingDate('2026-12-14', morning), false, 'yesterday hidden');
+  assert.equal(isPublicOnlineBookingDate('2026-12-15', morning), false, 'today hidden even during hours');
+  assert.equal(isPublicOnlineBookingDate('2026-12-16', morning), true, 'tomorrow offered');
+  // Evening of the same day: unchanged.
+  const evening = new Date('2026-12-15T18:00:00Z');
+  assert.equal(isPublicOnlineBookingDate('2026-12-15', evening), false);
+  assert.equal(isPublicOnlineBookingDate('2026-12-16', evening), true);
+  // Cairo midnight boundary: 22:30Z is already 2026-12-16 in Cairo, so
+  // the 16th becomes "today" and drops out; the 17th is the first date.
+  const afterCairoMidnight = new Date('2026-12-15T22:30:00Z');
+  assert.equal(isPublicOnlineBookingDate('2026-12-16', afterCairoMidnight), false);
+  assert.equal(isPublicOnlineBookingDate('2026-12-17', afterCairoMidnight), true);
+  assert.equal(isPublicOnlineBookingDate('not-a-date', morning), false);
+});
+
+test('Public date list starts at the next working day, never today', () => {
+  // Neuro works Saturday only; on Saturday 2026-12-19 (10:00 Cairo) the
+  // public list must start the FOLLOWING Saturday, not today.
+  const saturdayMorning = new Date('2026-12-19T08:00:00Z');
+  const range = getClinicBookingDateRange('2026-12-19', PLATFORM_START);
+  const saturdays = range.filter(
+    (dateStr) =>
+      new Date(`${dateStr}T12:00:00Z`).getUTCDay() === 6 &&
+      isPublicOnlineBookingDate(dateStr, saturdayMorning)
+  );
+  assert.equal(saturdays[0], '2026-12-26');
+  assert.ok(!saturdays.includes('2026-12-19'));
+});
+
+test('Staff walk-in still lists today, including an exception day falling today', () => {
+  // Tuesday 2026-12-15, 10:00 Cairo — GI works Tue/Sat.
+  const now = new Date('2026-12-15T08:00:00Z');
+  const giClinic = { daysOfWeek: [2, 6], maxDailySlots: 40, workingHours: '08:30-14:00' };
+  const regular = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: { id: 'gi-first', maxDailyCapacity: 40 },
+    platformStartDate: PLATFORM_START,
+    now,
+  });
+  assert.equal(regular[0].dateStr, '2026-12-15', 'walk-in keeps today during hours');
+  // An exceptionOnly service whose exception day IS today: staff list
+  // shows it (exception capacity governs), public predicate hides it.
+  const exceptionToday = buildAvailableBookingDates({
+    clinic: giClinic,
+    service: {
+      id: 'gi-follow-up',
+      exceptionOnly: true,
+      exceptions: [{ exceptionDate: '2026-12-15', exceptionCapacity: 200 }],
+    },
+    platformStartDate: PLATFORM_START,
+    now,
+  });
+  assert.deepEqual(exceptionToday.map((d) => d.dateStr), ['2026-12-15']);
+  assert.equal(isPublicOnlineBookingDate('2026-12-15', now), false);
+});
+
+test('Public page and submit action enforce same-day staff-only; walk-in path untouched', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const page = readFileSync(path.join(root, 'app/appointments/new/page.tsx'), 'utf8');
+  // All three public date-list sites (exception-only, regular range,
+  // distant exception) use the strict public predicate.
+  assert.equal(page.match(/isPublicOnlineBookingDate\(/g)?.length, 3);
+  assert.ok(!page.includes('isClinicDayBookable('), 'public page must not offer today during hours');
+  const actions = readFileSync(path.join(root, 'app/appointments/new/actions.ts'), 'utf8');
+  assert.ok(actions.includes('data.appointmentDate === getTodayCairoDateString()'));
+  assert.ok(actions.includes('SAME_DAY_PUBLIC_BOOKING_ERROR'));
+  assert.ok(
+    actions.indexOf('SAME_DAY_PUBLIC_BOOKING_ERROR') <
+      actions.indexOf('appointmentStore.createAppointment'),
+    'same-day rejection happens before any booking is created'
+  );
+  assert.match(SAME_DAY_PUBLIC_BOOKING_ERROR, /الحجز الإلكتروني يبدأ من الغد/);
+  // Staff walk-in route: still same-day, no public gate added.
+  const walkIn = readFileSync(path.join(root, 'app/api/appointments/walk-in/route.ts'), 'utf8');
+  assert.ok(walkIn.includes('isWalkIn: true'));
+  assert.ok(!walkIn.includes('SAME_DAY_PUBLIC_BOOKING_ERROR'));
+  assert.ok(!walkIn.includes('isPublicOnlineBookingDate'));
 });
