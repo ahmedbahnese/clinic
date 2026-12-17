@@ -3,6 +3,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { Phone, Clock, MapPin, ShieldCheck, Mail, Globe, ExternalLink, Share2 } from 'lucide-react';
 import type { WebsiteSettings, SocialLinkItem } from '@/types/cms';
+import { contactPhoneTelLink, contactPhoneWhatsAppLink } from '@/lib/contactPhone';
 
 function formatExternalUrl(url?: string): string {
   if (!url || !url.trim()) return '#';
@@ -66,6 +67,11 @@ export function SiteFooter({ settings }: SiteFooterProps) {
   const workingHours = settings?.working_hours?.trim() || '';
   const rawPhone = settings?.contact_phone?.trim() || '';
   const contactPhone = rawPhone && !rawPhone.includes('XXXX') && !rawPhone.includes('3123456') ? rawPhone : '';
+  // Ahmed 2026-12-18: WhatsApp opens beside the inquiry number; the
+  // number itself is tappable to call. Both links derive from the CMS
+  // number, so editing it in the CMS updates them automatically.
+  const contactPhoneTel = contactPhone ? contactPhoneTelLink(contactPhone) : null;
+  const contactPhoneWhatsApp = contactPhone ? contactPhoneWhatsAppLink(contactPhone) : null;
   const rawEmail = settings?.contact_email?.trim() || '';
   const contactEmail = rawEmail && !rawEmail.includes('example') && rawEmail !== 'info@bsch.gov.eg' && rawEmail !== 'info@bsch-clinics.gov.eg' ? rawEmail : '';
   const copyright =
@@ -147,7 +153,34 @@ export function SiteFooter({ settings }: SiteFooterProps) {
                   <Phone className="w-3.5 h-3.5 text-[#087F78]" />
                 </div>
                 {contactPhone ? (
-                  <span>هاتف الاستعلام: <strong className="font-mono text-[#124E4A]">{contactPhone}</strong></span>
+                  <span className="inline-flex items-center gap-2 flex-wrap">
+                    <span>
+                      هاتف الاستعلام:{' '}
+                      {contactPhoneTel ? (
+                        <a
+                          href={contactPhoneTel}
+                          dir="ltr"
+                          className="font-mono font-bold text-[#124E4A] hover:text-[#087F78] hover:underline"
+                        >
+                          {contactPhone}
+                        </a>
+                      ) : (
+                        <strong className="font-mono text-[#124E4A]">{contactPhone}</strong>
+                      )}
+                    </span>
+                    {contactPhoneWhatsApp && (
+                      <a
+                        href={contactPhoneWhatsApp}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="تواصل واتساب على هاتف الاستعلام"
+                        title="واتساب"
+                        className="w-6 h-6 rounded-md bg-[#25D366]/10 border border-[#25D366]/40 hover:bg-[#25D366]/20 flex items-center justify-center transition-colors shrink-0"
+                      >
+                        {getSocialIcon('whatsapp')}
+                      </a>
+                    )}
+                  </span>
                 ) : (
                   <span>هاتف الاستعلام: <span className="text-slate-400 italic font-sans">قيد الاعتماد من إدارة المستشفى</span></span>
                 )}
