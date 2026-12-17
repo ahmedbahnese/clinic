@@ -27,6 +27,13 @@ const nextConfig: NextConfig = {
   },
   output: 'standalone',
   transpilePackages: ['motion'],
+  // Legacy indexed paths from the old site: permanently redirect to the
+  // homepage (which lists the six clinics and booking links) instead of 404.
+  async redirects() {
+    return ['/contact', '/doctors', '/departments', '/services', '/careers'].map(
+      (source) => ({ source, destination: '/', permanent: true }),
+    );
+  },
   async headers() {
     return [
       {
