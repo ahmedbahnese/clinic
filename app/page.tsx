@@ -101,10 +101,11 @@ export default async function HomePage() {
       {/*
         Structured data (schema.org Hospital + its six clinics) so
         Google and AI systems can identify the hospital and answer
-        about it. Built from verified repo facts only — no address, no
-        phone number (the hospital publishes neither on this website).
+        about it. Built from verified repo facts only — no address;
+        the inquiry phone comes from CMS settings (contact_phone,
+        the footer number) and is omitted when unset.
       */}
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(buildHospitalJsonLd()) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(buildHospitalJsonLd(settings.contact_phone)) }} />
       {/* Urgent notice is intentionally separate from the announcement carousel. */}
       <NoticeBar config={settings.notice_bar} />
       {renderAnnouncementAt('top')}

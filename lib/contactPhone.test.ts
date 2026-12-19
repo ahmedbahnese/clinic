@@ -4,6 +4,7 @@ import {
   egyptianMobileInternational,
   contactPhoneTelLink,
   contactPhoneWhatsAppLink,
+  contactPhoneStructuredData,
 } from './contactPhone.ts';
 
 // Inquiry phone WhatsApp/tel links — Ahmed 2026-12-18. The number comes
@@ -36,5 +37,13 @@ test('empty or invalid input yields null (plain-text fallback)', () => {
     assert.equal(egyptianMobileInternational(raw), null, String(raw));
     assert.equal(contactPhoneTelLink(raw), null, String(raw));
     assert.equal(contactPhoneWhatsAppLink(raw), null, String(raw));
+  }
+});
+
+test('structured-data telephone is +20 form, null for empty/placeholder', () => {
+  assert.equal(contactPhoneStructuredData('01556316528'), '+201556316528');
+  assert.equal(contactPhoneStructuredData('+20 155 631 6528'), '+201556316528');
+  for (const raw of ['', '   ', null, undefined, 'XXXX', '01031234567', '12345']) {
+    assert.equal(contactPhoneStructuredData(raw), null, String(raw));
   }
 });
