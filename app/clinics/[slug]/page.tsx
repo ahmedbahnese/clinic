@@ -94,7 +94,7 @@ export default async function ClinicPage({
     >
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildClinicJsonLd(clinic)) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildClinicJsonLd(clinic, undefined, settings.contact_phone)) }}
       />
       <SiteHeader
         logoUrl={settings.header_logo_url}

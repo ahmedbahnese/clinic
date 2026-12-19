@@ -51,6 +51,24 @@ export function contactPhoneTelLink(raw?: string | null): string | null {
   return intl ? `tel:+${intl}` : null;
 }
 
+/**
+ * schema.org `telephone` value for the CMS inquiry number
+ * (e.g. '+201556316528'), or null when the CMS holds no real mobile —
+ * structured data must omit the field entirely then, never publish a
+ * placeholder. Same placeholder guard the footer applies.
+ */
+export function contactPhoneStructuredData(
+  raw?: string | null
+): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes('XXXX') || trimmed.includes('3123456')) {
+    return null;
+  }
+  const intl = egyptianMobileInternational(trimmed);
+  return intl ? `+${intl}` : null;
+}
+
 /** WhatsApp chat link for the CMS inquiry number, or null. */
 export function contactPhoneWhatsAppLink(
   raw?: string | null

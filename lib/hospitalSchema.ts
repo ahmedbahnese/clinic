@@ -6,9 +6,12 @@
 //
 // ONLY verified facts are used here — names, descriptions, days and
 // hours come from the repo's own clinic fallbacks (services/cmsService.ts
-// + services/appointmentService.ts, which agree). No address and no
-// phone number: the hospital publishes neither on this website, and
-// inventing one would be worse than omitting it.
+// + services/appointmentService.ts, which agree). No address: the
+// hospital publishes none on this website. The inquiry phone
+// (Ahmed 2026-12-18: «ضيف رقم الاستعلام لبيانات جوجل») comes from CMS
+// settings (contact_phone, the same number the footer shows) and is
+// omitted entirely when the CMS holds no real mobile — never invented
+// or hardcoded here.
 //
 // Representation choice: the six clinics are `department` entries
 // (MedicalClinic) rather than a `medicalSpecialty` enum list, because
@@ -16,6 +19,7 @@
 // paediatric dentistry or audiology, while departments carry the real
 // clinic names, descriptions and opening hours.
 import { CANONICAL_SITE_URL } from './siteUrl.ts';
+import { contactPhoneStructuredData } from './contactPhone.ts';
 
 export const HOSPITAL_NAME_AR = 'مستشفى الأطفال التخصصي بالبحيرة';
 export const HOSPITAL_NAME_EN = "Beheira Specialized Children's Hospital";
@@ -84,7 +88,8 @@ export const HOSPITAL_CLINICS: HospitalClinicSchema[] = [
   },
 ];
 
-export function buildHospitalJsonLd() {
+export function buildHospitalJsonLd(contactPhone?: string | null) {
+  const telephone = contactPhoneStructuredData(contactPhone);
   return {
     '@context': 'https://schema.org',
     '@type': 'Hospital',
@@ -93,6 +98,18 @@ export function buildHospitalJsonLd() {
     url: CANONICAL_SITE_URL,
     description: HOSPITAL_DESCRIPTION,
     inLanguage: 'ar',
+    ...(telephone
+      ? {
+          telephone,
+          contactPoint: {
+            '@type': 'ContactPoint',
+            telephone,
+            contactType: 'customer service',
+            areaServed: 'EG',
+            availableLanguage: ['Arabic'],
+          },
+        }
+      : {}),
     department: HOSPITAL_CLINICS.map((clinic) => ({
       '@type': 'MedicalClinic',
       name: clinic.nameAr,

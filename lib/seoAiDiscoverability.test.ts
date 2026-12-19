@@ -83,7 +83,7 @@ test('SEO 6: the homepage canonical is the CMS value normalised to www', () => {
 test('SEO 7: the homepage renders the Hospital JSON-LD script', () => {
   const page = read('app/page.tsx');
   assert.ok(page.includes('application/ld+json'), 'homepage must render a JSON-LD script');
-  assert.ok(page.includes('buildHospitalJsonLd()'), 'homepage JSON-LD must come from buildHospitalJsonLd()');
+  assert.ok(page.includes('buildHospitalJsonLd(settings.contact_phone)'), 'homepage JSON-LD must come from buildHospitalJsonLd() with the CMS inquiry phone');
 });
 
 const LLMS = read('public/llms.txt');
@@ -114,12 +114,15 @@ test('SEO 9: llms.txt lists all six clinics with their verified schedules', () =
   assert.ok(LLMS.includes('08:30'), 'llms.txt must state the working hours');
 });
 
-test('SEO 10: llms.txt invents no phone number and no address', () => {
-  // Egyptian mobile numbers are 11 digits starting 010/011/012/015.
-  assert.ok(!/\b01[0125]\d{8}\b/.test(LLMS), 'llms.txt must not contain a phone number');
-  // The hospital publishes no phone number on this website — say so,
-  // never guess one.
-  assert.ok(LLMS.includes('No phone number is published on this website'), 'llms.txt must state that no phone number is published');
+test('SEO 10: llms.txt publishes only the verified inquiry phone and no address', () => {
+  // Ahmed 2026-12-18: the inquiry number is published (footer +
+  // structured data + llms.txt). It is the ONLY phone number allowed
+  // here — any other Egyptian mobile would be invented.
+  const numbers = LLMS.match(/\b01[0125]\d{8}\b/g) ?? [];
+  assert.deepEqual(numbers, ['01556316528'], 'llms.txt must contain only the inquiry number');
+  assert.ok(LLMS.includes('+20 1556316528'), 'llms.txt must give the international form');
+  assert.ok(LLMS.includes('WhatsApp'), 'llms.txt must mention WhatsApp availability');
+  assert.ok(!LLMS.includes('No phone number is published'), 'llms.txt must not claim no phone is published');
 });
 
 test('SEO 11: the Hospital JSON-LD is a valid Hospital with the www URL', () => {
@@ -132,6 +135,21 @@ test('SEO 11: the Hospital JSON-LD is a valid Hospital with the www URL', () => 
   assert.equal(parsed.alternateName, "Beheira Specialized Children's Hospital");
   assert.equal(parsed.url, 'https://www.bsch-clinic.com');
   assert.ok(typeof parsed.description === 'string' && parsed.description.length > 0);
+});
+
+test('SEO 11b: the Hospital JSON-LD carries the CMS inquiry phone, omitted when unset', () => {
+  const withPhone = JSON.parse(JSON.stringify(buildHospitalJsonLd('01556316528')));
+  assert.equal(withPhone.telephone, '+201556316528');
+  assert.equal(withPhone.contactPoint['@type'], 'ContactPoint');
+  assert.equal(withPhone.contactPoint.telephone, '+201556316528');
+  assert.equal(withPhone.contactPoint.contactType, 'customer service');
+  assert.equal(withPhone.contactPoint.areaServed, 'EG');
+  assert.deepEqual(withPhone.contactPoint.availableLanguage, ['Arabic']);
+  for (const empty of [undefined, null, '', '  ', 'XXXX', '01031234567']) {
+    const parsed = JSON.parse(JSON.stringify(buildHospitalJsonLd(empty)));
+    assert.ok(!('telephone' in parsed), `telephone must be omitted for ${JSON.stringify(empty)}`);
+    assert.ok(!('contactPoint' in parsed), `contactPoint must be omitted for ${JSON.stringify(empty)}`);
+  }
 });
 
 test('SEO 12: the JSON-LD lists all six clinics as departments with verified days/hours', () => {

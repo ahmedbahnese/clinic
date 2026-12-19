@@ -40,6 +40,7 @@
 //     clinic level. Echo's service texts repeat the clinic text
 //     unnumbered, so they are not repeated per service either.
 import { resolveSiteUrl } from './siteUrl.ts';
+import { contactPhoneStructuredData } from './contactPhone.ts';
 
 export interface ClinicPageService {
   id: string;
@@ -276,8 +277,12 @@ export function clinicPageCanonical(
 export function buildClinicJsonLd(
   clinic: ClinicPage,
   siteUrl: string = resolveSiteUrl(process.env.NEXT_PUBLIC_SITE_URL),
+  contactPhone?: string | null,
 ) {
   const [opens, closes] = clinic.workingHours.split('-');
+  // Inquiry phone from CMS settings (Ahmed 2026-12-18), omitted
+  // entirely when the CMS holds no real mobile — never hardcoded.
+  const telephone = contactPhoneStructuredData(contactPhone);
   return {
     '@context': 'https://schema.org',
     '@type': 'MedicalClinic',
@@ -286,6 +291,7 @@ export function buildClinicJsonLd(
     description: clinic.description,
     url: `${siteUrl}/clinics/${clinic.id}`,
     inLanguage: 'ar',
+    ...(telephone ? { telephone } : {}),
     openingHoursSpecification: {
       '@type': 'OpeningHoursSpecification',
       dayOfWeek: clinic.days,

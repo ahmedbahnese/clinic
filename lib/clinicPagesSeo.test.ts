@@ -221,6 +221,21 @@ test('CLINIC 10: the clinic JSON-LD is a valid MedicalClinic with verified days/
   }
 });
 
+test('CLINIC 10b: the clinic JSON-LD carries the CMS inquiry phone, omitted when unset', () => {
+  for (const clinic of CLINIC_PAGES) {
+    const withPhone = JSON.parse(
+      JSON.stringify(buildClinicJsonLd(clinic, undefined, '01556316528')),
+    );
+    assert.equal(withPhone.telephone, '+201556316528', `${clinic.id} telephone`);
+    for (const empty of [undefined, null, '']) {
+      const parsed = JSON.parse(
+        JSON.stringify(buildClinicJsonLd(clinic, undefined, empty)),
+      );
+      assert.ok(!('telephone' in parsed), `${clinic.id} telephone omitted when unset`);
+    }
+  }
+});
+
 const NEW_LAYOUT = read('app/appointments/new/layout.tsx');
 const TRACK_LAYOUT = read('app/appointments/track/layout.tsx');
 
@@ -296,7 +311,7 @@ test('CLINIC 16: the clinic page is a static Server Component with metadata + JS
   assert.ok(CLINIC_PAGE.includes('clinicPageCanonical(slug)'), 'clinic metadata must use clinicPageCanonical()');
   assert.ok(CLINIC_PAGE.includes('notFound()'), 'unknown slugs must 404');
   assert.ok(CLINIC_PAGE.includes('application/ld+json'), 'clinic page must render a JSON-LD script');
-  assert.ok(CLINIC_PAGE.includes('buildClinicJsonLd(clinic)'), 'clinic JSON-LD must come from buildClinicJsonLd()');
+  assert.ok(CLINIC_PAGE.includes('buildClinicJsonLd(clinic, undefined, settings.contact_phone)'), 'clinic JSON-LD must come from buildClinicJsonLd() with the CMS inquiry phone');
   assert.ok(CLINIC_PAGE.includes('href={`/book?clinic=${clinic.id}`}'), 'clinic page booking CTA must pre-select the clinic');
   assert.ok(CLINIC_PAGE.includes('href="/appointments/track"'), 'clinic page must link to tracking');
 });
