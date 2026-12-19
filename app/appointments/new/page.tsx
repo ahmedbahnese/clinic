@@ -34,7 +34,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
-import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
 import { BookingPushOptIn } from '@/components/BookingPushOptIn';
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
@@ -750,7 +749,7 @@ function NewAppointmentForm() {
   return (
     <div
       dir="rtl"
-      className="flex flex-col min-h-screen bg-slate-50 selection:bg-[#087F78] selection:text-white font-sans antialiased"
+      className="flex flex-col flex-1 bg-slate-50 selection:bg-[#087F78] selection:text-white font-sans antialiased"
     >
       <SiteHeader />
 
@@ -1430,8 +1429,7 @@ function NewAppointmentForm() {
           </div>
         )}
       </main>
-
-      <SiteFooter />
+      {/* Footer renders from layout.tsx with CMS settings (phone/email). */}
     </div>
   );
 }

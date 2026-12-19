@@ -7,8 +7,22 @@
 // a Server Component, so its metadata applies to the route: the page
 // gets its own title and its own www canonical, built with the PR #40
 // helper so an apex env value can never leak into the canonical.
+//
+// Footer contact fix (2026-12-19, Ahmed: «ف صفحة الحجز وصفحة متابعة
+// الحجز رقم المستشفي والبريد مش ظاهر زي الصفحة الرئيسية»): the client
+// page rendered <SiteFooter /> with no settings, so the inquiry phone
+// and email (read from CMS settings) never showed here. The footer now
+// renders from this server layout with the same CMS settings the
+// homepage passes. ISR (revalidate 60, same as the homepage) keeps the
+// shell CDN-cached, so booking speed and the offline PWA cache are
+// unchanged — the footer only carries public contact data. If the CMS
+// fetch fails, getPublishedContent falls back to defaults and the page
+// still renders. The wrapper carries the min-h-screen column the page
+// root used to own, so the footer sits exactly where it did.
 import type { Metadata } from 'next';
 import { resolveSiteUrl } from '@/lib/siteUrl';
+import { cmsService } from '@/services/cmsService';
+import { SiteFooter } from '@/components/SiteFooter';
 
 export const metadata: Metadata = {
   title: 'حجز موعد جديد | العيادات الخارجية لمستشفى الأطفال التخصصي بالبحيرة',
@@ -17,10 +31,18 @@ export const metadata: Metadata = {
   },
 };
 
-export default function NewAppointmentLayout({
+export const revalidate = 60; // ISR, same as the homepage
+
+export default async function NewAppointmentLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return <>{children}</>;
+  const { settings } = await cmsService.getPublishedContent();
+  return (
+    <div className="flex flex-col min-h-screen bg-slate-50">
+      {children}
+      <SiteFooter settings={settings} />
+    </div>
+  );
 }
