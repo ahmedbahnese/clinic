@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs';
 
 // Cancellation-request actions — Ahmed 2026-12-19: «ف طلبات الالغاء مع كل
 // حجز اضافة واتساب لفتح واتساب الحجز بكل رقم - ورفض الطلب وتحويل لعيادة
-// اخري», clarified: «زر رفض الطلب هيرفض الطلب ويظل على نفس الحجز، وزر
-// رفض الطلب وتحويل عيادة أخرى هيرفض الطلب ويفتح تختار التحويل».
+// اخري», clarified: «زر رفض الطلب هيرفض الطلب ويظل على نفس الحجز»، and
+// the order corrected: «رفض الطلب لا يتم الا بعد التحويل لعيادة اخري» —
+// the request is rejected ONLY after the transfer succeeds.
 
 const dashboard = readFileSync(
   new URL('../app/staff/(protected)/dashboard/page.tsx', import.meta.url),
@@ -35,17 +36,36 @@ test('reject-and-transfer button exists in both views with Ahmed label', () => {
   assert.equal(handlers.length, 2);
 });
 
-test('flow order: reject first, then open the transfer dialog', () => {
+test('flow order: open transfer first, reject only after it succeeds', () => {
   const start = dashboard.indexOf('async function handleRejectAndTransfer');
   assert.ok(start > 0);
   const handler = dashboard.slice(start, dashboard.indexOf('// Status Change Handler', start));
-  const reviewAt = handler.indexOf("/review`");
-  const dialogAt = handler.indexOf('setTransferApt(apt)');
-  assert.ok(reviewAt > 0 && dialogAt > reviewAt, 'review POST precedes dialog open');
-  assert.match(handler, /decision: 'REJECTED'/);
-  assert.match(handler, /رفض الإلغاء وتحويل الحجز إلى عيادة أخرى/);
-  // Failed reject must not open the dialog.
-  assert.match(handler, /لم يتم فتح التحويل/);
+  // Clicking the button must NOT reject: no review POST in the opener.
+  assert.ok(!handler.includes('/review'), 'opener never calls the review endpoint');
+  assert.match(handler, /setTransferCancellationRequestId\(req\.id\)/);
+  assert.match(handler, /setTransferApt\(apt\)/);
+  assert.match(handler, /سيتم رفض طلب الإلغاء بعد إتمام التحويل/);
+
+  const confirmStart = dashboard.indexOf('async function handleConfirmTransfer');
+  assert.ok(confirmStart > 0);
+  const confirm = dashboard.slice(confirmStart, dashboard.indexOf('// Walk-In Booking Handler', confirmStart));
+  const transferAt = confirm.indexOf('/transfer`');
+  const reviewAt = confirm.indexOf('/review`');
+  assert.ok(transferAt > 0 && reviewAt > transferAt, 'reject POST follows the transfer POST');
+  assert.match(confirm, /decision: 'REJECTED'/);
+  assert.match(confirm, /رفض الإلغاء وتحويل الحجز إلى عيادة أخرى/);
+  assert.match(confirm, /تم تحويل الحجز بنجاح ورفض طلب الإلغاء/);
+  // Transfer succeeded but reject failed: warn, never undo.
+  assert.match(confirm, /تعذر رفض طلب الإلغاء تلقائيًا — ارفضه يدويًا/);
+});
+
+test('only cancellation-originated transfers reject; close leaves request pending', () => {
+  // Queue-initiated opens clear the originating request id.
+  const clears = dashboard.match(/setTransferCancellationRequestId\(null\)/g) || [];
+  assert.ok(clears.length >= 4, 'queue opens (2) + dialog closes (2) + success');
+  // Dialog close buttons clear both states without rejecting.
+  const closes = dashboard.match(/setTransferApt\(null\); setTransferCancellationRequestId\(null\)/g) || [];
+  assert.equal(closes.length, 2);
 });
 
 test('plain reject stays available and untouched', () => {

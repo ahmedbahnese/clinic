@@ -203,7 +203,7 @@ export default function StaffDashboardPage() {
   const [reviewDecision, setReviewDecision] = useState<'APPROVED' | 'REJECTED'>('APPROVED');
   const [reviewReason, setReviewReason] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
-  const [rejectingForTransferId, setRejectingForTransferId] = useState<string | null>(null);
+  const [openingTransferRequestId, setOpeningTransferRequestId] = useState<string | null>(null);
 
   // Filters State
   const [dateFilterType, setDateFilterType] = useState<'TODAY' | 'TOMORROW' | 'CUSTOM' | 'ALL'>('TODAY');
@@ -220,6 +220,11 @@ export default function StaffDashboardPage() {
 
   // Transfer Modal State
   const [transferApt, setTransferApt] = useState<Appointment | null>(null);
+  // Cancellation request that originated the current transfer dialog, if
+  // any (Ahmed 2026-12-19): the request is rejected only AFTER that
+  // transfer succeeds. Queue-initiated transfers leave this null and
+  // never reject anything. Cleared on dialog close/success/failure.
+  const [transferCancellationRequestId, setTransferCancellationRequestId] = useState<string | null>(null);
   const [targetClinicId, setTargetClinicId] = useState('');
   const [transferServiceId, setTransferServiceId] = useState('');
   const [transferServicesList, setTransferServicesList] = useState<ClinicService[]>([]);
@@ -951,19 +956,16 @@ export default function StaffDashboardPage() {
     }
   }
 
-  // Reject-and-transfer (Ahmed 2026-12-19): «زر رفض الطلب هيرفض الطلب
-  // ويظل على نفس الحجز، وزر رفض الطلب وتحويل عيادة أخرى هيرفض الطلب
-  // ويفتح تختار التحويل». The pending request is rejected FIRST, then the
-  // existing transfer dialog opens to choose the transfer. Closing the
-  // dialog without transferring leaves the request rejected and the
-  // booking unchanged — that is the intended flow. The full appointment
-  // is fetched (existing staff endpoint, search by reference) before the
-  // reject so a fetch failure never rejects a request whose transfer
-  // dialog cannot open; a failed reject never opens the dialog.
+  // Reject-and-transfer (Ahmed 2026-12-19, order corrected same day):
+  // «رفض الطلب لا يتم الا بعد التحويل لعيادة اخري» — clicking the button
+  // only fetches the appointment and opens the existing transfer dialog;
+  // the pending cancellation request is rejected in handleConfirmTransfer
+  // ONLY after the transfer succeeds. Closing the dialog or a failed
+  // transfer leaves the request PENDING and the booking unchanged.
   async function handleRejectAndTransfer(req: CancellationRequest) {
     const token = localStorage.getItem('bsch_staff_token');
-    if (!token || rejectingForTransferId) return;
-    setRejectingForTransferId(req.id);
+    if (!token || openingTransferRequestId) return;
+    setOpeningTransferRequestId(req.id);
     try {
       const search = encodeURIComponent(req.referenceNumber || '');
       const clinicParam = req.clinicId ? `&clinicId=${encodeURIComponent(req.clinicId)}` : '';
@@ -977,42 +979,24 @@ export default function StaffDashboardPage() {
           )
         : undefined;
       if (!aptRes.ok || !apt) {
-        alert(aptData?.error || 'تعذر جلب بيانات الحجز لفتح التحويل — لم يتم رفض الطلب.');
+        alert(aptData?.error || 'تعذر جلب بيانات الحجز لفتح التحويل — طلب الإلغاء كما هو.');
         return;
       }
       if (apt.status === 'CANCELLED' || apt.status === 'COMPLETED') {
-        alert('هذا الحجز ملغي أو منتهٍ ولا يمكن تحويله — لم يتم رفض الطلب.');
+        alert('هذا الحجز ملغي أو منتهٍ ولا يمكن تحويله — طلب الإلغاء كما هو.');
         return;
       }
 
-      const reviewRes = await fetch(`/api/staff/cancellation-requests/${req.id}/review`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          decision: 'REJECTED',
-          reason: 'رفض الإلغاء وتحويل الحجز إلى عيادة أخرى',
-        }),
-      });
-      const reviewData = await reviewRes.json().catch(() => null);
-      if (!reviewRes.ok || !reviewData?.success) {
-        alert(reviewData?.error || 'تعذر رفض طلب الإلغاء — لم يتم فتح التحويل.');
-        return;
-      }
-
-      loadCancellationRequests();
-      setRefreshKey((k) => k + 1);
-      setTransferReason('تحويل بعد رفض طلب الإلغاء');
+      setTransferCancellationRequestId(req.id);
+      setTransferReason('تحويل الحجز لعيادة أخرى بدلًا من الإلغاء');
       setTransferApt(apt);
       const nextClinic = clinics.find((c) => c.id !== apt.clinicId);
       if (nextClinic) setTargetClinicId(nextClinic.id);
-      setToastMessage({ type: 'success', text: 'تم رفض طلب الإلغاء — اختر عيادة التحويل والخدمة واليوم.' });
+      setToastMessage({ type: 'success', text: 'اختر عيادة التحويل والخدمة واليوم — سيتم رفض طلب الإلغاء بعد إتمام التحويل.' });
     } catch {
-      alert('حدث خطأ أثناء رفض الطلب وفتح التحويل');
+      alert('حدث خطأ أثناء فتح التحويل — طلب الإلغاء كما هو.');
     } finally {
-      setRejectingForTransferId(null);
+      setOpeningTransferRequestId(null);
     }
   }
 
@@ -1190,14 +1174,46 @@ export default function StaffDashboardPage() {
 
       const data = await res.json();
       if (data.success) {
-        alert(data.message || 'تم تحويل المريض بنجاح');
+        // Transfer done. If this dialog was opened from a cancellation
+        // request, reject that request NOW (never before the transfer).
+        const originatingRequestId = transferCancellationRequestId;
+        setTransferCancellationRequestId(null);
         setTransferApt(null);
         setTransferReason('');
         setTransferServiceId('');
         setTransferDate('');
         setTransferAvailability(null);
         setRefreshKey((k) => k + 1);
+        if (originatingRequestId) {
+          let rejected = false;
+          try {
+            const reviewRes = await fetch(`/api/staff/cancellation-requests/${originatingRequestId}/review`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                decision: 'REJECTED',
+                reason: 'رفض الإلغاء وتحويل الحجز إلى عيادة أخرى',
+              }),
+            });
+            const reviewData = await reviewRes.json().catch(() => null);
+            rejected = reviewRes.ok && Boolean(reviewData?.success);
+          } catch {
+            rejected = false;
+          }
+          loadCancellationRequests();
+          if (rejected) {
+            alert('تم تحويل الحجز بنجاح ورفض طلب الإلغاء.');
+          } else {
+            alert('تم تحويل الحجز بنجاح، لكن تعذر رفض طلب الإلغاء تلقائيًا — ارفضه يدويًا من طلبات الإلغاء.');
+          }
+        } else {
+          alert(data.message || 'تم تحويل المريض بنجاح');
+        }
       } else {
+        // Transfer failed: the cancellation request stays PENDING.
         alert(data.error || 'تعذر تحويل المريض');
       }
     } catch (err) {
@@ -2965,6 +2981,7 @@ export default function StaffDashboardPage() {
                             {apt.status !== 'CANCELLED' && apt.status !== 'COMPLETED' && (
                               <button
                                 onClick={() => {
+                                  setTransferCancellationRequestId(null);
                                   setTransferApt(apt);
                                   const nextClinic = clinics.find((c) => c.id !== apt.clinicId);
                                   if (nextClinic) setTargetClinicId(nextClinic.id);
@@ -3269,6 +3286,7 @@ export default function StaffDashboardPage() {
                                   {apt.status !== 'CANCELLED' && apt.status !== 'COMPLETED' && (
                                     <button
                                       onClick={() => {
+                                        setTransferCancellationRequestId(null);
                                         setTransferApt(apt);
                                         const nextClinic = clinics.find((c) => c.id !== apt.clinicId);
                                         if (nextClinic) setTargetClinicId(nextClinic.id);
@@ -3829,10 +3847,10 @@ export default function StaffDashboardPage() {
                             </div>
                             <button
                               onClick={() => handleRejectAndTransfer(req)}
-                              disabled={rejectingForTransferId === req.id}
+                              disabled={openingTransferRequestId === req.id}
                               className="w-full mt-2 py-2.5 px-3 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
                             >
-                              {rejectingForTransferId === req.id ? (
+                              {openingTransferRequestId === req.id ? (
                                 <RefreshCw className="w-4 h-4 animate-spin" />
                               ) : (
                                 <ArrowRightLeft className="w-4 h-4" />
@@ -3964,10 +3982,10 @@ export default function StaffDashboardPage() {
                                   </button>
                                   <button
                                     onClick={() => handleRejectAndTransfer(req)}
-                                    disabled={rejectingForTransferId === req.id}
+                                    disabled={openingTransferRequestId === req.id}
                                     className="px-3 py-1.5 rounded-lg text-2xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors inline-flex items-center gap-1 disabled:opacity-60 cursor-pointer"
                                   >
-                                    {rejectingForTransferId === req.id ? (
+                                    {openingTransferRequestId === req.id ? (
                                       <RefreshCw className="w-3 h-3 animate-spin" />
                                     ) : (
                                       <ArrowRightLeft className="w-3 h-3" />
@@ -4007,7 +4025,7 @@ export default function StaffDashboardPage() {
                 <span>تحويل حجز مريض لعيادة أخرى</span>
               </h3>
               <button
-                onClick={() => setTransferApt(null)}
+                onClick={() => { setTransferApt(null); setTransferCancellationRequestId(null); }}
                 className="text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -4164,7 +4182,7 @@ export default function StaffDashboardPage() {
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button
-                onClick={() => setTransferApt(null)}
+                onClick={() => { setTransferApt(null); setTransferCancellationRequestId(null); }}
                 className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
               >
                 إلغاء
