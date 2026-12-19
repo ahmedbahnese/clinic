@@ -30,7 +30,6 @@ import {
   Lock,
 } from 'lucide-react';
 import { SiteHeader } from '@/components/SiteHeader';
-import { SiteFooter } from '@/components/SiteFooter';
 import ReceiptCard from '@/components/ReceiptCard';
 import TurnstileWidget, { type TurnstileWidgetHandle } from '@/components/TurnstileWidget';
 import { isTurnstileConfigured } from '@/lib/turnstileWidget';
@@ -689,7 +688,7 @@ function TrackContent() {
 
 export default function TrackPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC]">
+    <div className="flex-1 flex flex-col bg-[#F8FAFC]">
       <style jsx global>{`
         @media print {
           /* Hide everything except the printable ticket */
@@ -734,9 +733,7 @@ export default function TrackPage() {
           <TrackContent />
         </Suspense>
       </main>
-      <div className="no-print">
-        <SiteFooter />
-      </div>
+      {/* Footer renders from layout.tsx with CMS settings (phone/email). */}
     </div>
   );
 }
