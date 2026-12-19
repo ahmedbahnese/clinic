@@ -57,6 +57,8 @@ import { buildRosterPrintHtml, getRosterStatusFilterLabel, downloadRosterImage, 
 import { captureReceiptImage, createMultiReceiptPdf, loadReceiptImage, type ReceiptCapture } from '@/lib/receiptPdf';
 import { getBschLogoDataUrl } from '@/lib/logoDataUrl';
 import { getClinicBookingDateRange, formatClinicBookingStartDate, buildAvailableBookingDates, type AvailableDatesCounts } from '@/lib/clinicBooking';
+import { contactPhoneTelLink, contactPhoneWhatsAppLink } from '@/lib/contactPhone';
+import { WhatsAppIcon } from '@/components/WhatsAppIcon';
 
 function formatSafeDateTime(dateStr?: string | null): string {
   if (!dateStr || typeof dateStr !== 'string') return '—';
@@ -201,6 +203,7 @@ export default function StaffDashboardPage() {
   const [reviewDecision, setReviewDecision] = useState<'APPROVED' | 'REJECTED'>('APPROVED');
   const [reviewReason, setReviewReason] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+  const [rejectingForTransferId, setRejectingForTransferId] = useState<string | null>(null);
 
   // Filters State
   const [dateFilterType, setDateFilterType] = useState<'TODAY' | 'TOMORROW' | 'CUSTOM' | 'ALL'>('TODAY');
@@ -945,6 +948,71 @@ export default function StaffDashboardPage() {
       alert('حدث خطأ أثناء معالجة الطلب');
     } finally {
       setIsSubmittingReview(false);
+    }
+  }
+
+  // Reject-and-transfer (Ahmed 2026-12-19): «زر رفض الطلب هيرفض الطلب
+  // ويظل على نفس الحجز، وزر رفض الطلب وتحويل عيادة أخرى هيرفض الطلب
+  // ويفتح تختار التحويل». The pending request is rejected FIRST, then the
+  // existing transfer dialog opens to choose the transfer. Closing the
+  // dialog without transferring leaves the request rejected and the
+  // booking unchanged — that is the intended flow. The full appointment
+  // is fetched (existing staff endpoint, search by reference) before the
+  // reject so a fetch failure never rejects a request whose transfer
+  // dialog cannot open; a failed reject never opens the dialog.
+  async function handleRejectAndTransfer(req: CancellationRequest) {
+    const token = localStorage.getItem('bsch_staff_token');
+    if (!token || rejectingForTransferId) return;
+    setRejectingForTransferId(req.id);
+    try {
+      const search = encodeURIComponent(req.referenceNumber || '');
+      const clinicParam = req.clinicId ? `&clinicId=${encodeURIComponent(req.clinicId)}` : '';
+      const aptRes = await fetch(`/api/staff/appointments?search=${search}${clinicParam}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const aptData = await aptRes.json().catch(() => null);
+      const apt: Appointment | undefined = Array.isArray(aptData?.appointments)
+        ? aptData.appointments.find(
+            (a: Appointment) => a.id === req.appointmentId || a.referenceNumber === req.referenceNumber
+          )
+        : undefined;
+      if (!aptRes.ok || !apt) {
+        alert(aptData?.error || 'تعذر جلب بيانات الحجز لفتح التحويل — لم يتم رفض الطلب.');
+        return;
+      }
+      if (apt.status === 'CANCELLED' || apt.status === 'COMPLETED') {
+        alert('هذا الحجز ملغي أو منتهٍ ولا يمكن تحويله — لم يتم رفض الطلب.');
+        return;
+      }
+
+      const reviewRes = await fetch(`/api/staff/cancellation-requests/${req.id}/review`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          decision: 'REJECTED',
+          reason: 'رفض الإلغاء وتحويل الحجز إلى عيادة أخرى',
+        }),
+      });
+      const reviewData = await reviewRes.json().catch(() => null);
+      if (!reviewRes.ok || !reviewData?.success) {
+        alert(reviewData?.error || 'تعذر رفض طلب الإلغاء — لم يتم فتح التحويل.');
+        return;
+      }
+
+      loadCancellationRequests();
+      setRefreshKey((k) => k + 1);
+      setTransferReason('تحويل بعد رفض طلب الإلغاء');
+      setTransferApt(apt);
+      const nextClinic = clinics.find((c) => c.id !== apt.clinicId);
+      if (nextClinic) setTargetClinicId(nextClinic.id);
+      setToastMessage({ type: 'success', text: 'تم رفض طلب الإلغاء — اختر عيادة التحويل والخدمة واليوم.' });
+    } catch {
+      alert('حدث خطأ أثناء رفض الطلب وفتح التحويل');
+    } finally {
+      setRejectingForTransferId(null);
     }
   }
 
@@ -3683,13 +3751,27 @@ export default function StaffDashboardPage() {
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-bold text-sm text-[#163C3A]">{req.patientName || '—'}</span>
                           {req.phoneNumber ? (
-                            <a
-                              href={`tel:${req.phoneNumber}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-[#087F78] text-xs font-mono font-bold border border-teal-200"
-                            >
-                              <Phone className="w-3 h-3" />
-                              <span dir="ltr">{req.phoneNumber}</span>
-                            </a>
+                            <span className="inline-flex items-center gap-1.5">
+                              <a
+                                href={contactPhoneTelLink(req.phoneNumber) || `tel:${req.phoneNumber}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-[#087F78] text-xs font-mono font-bold border border-teal-200"
+                              >
+                                <Phone className="w-3 h-3" />
+                                <span dir="ltr">{req.phoneNumber}</span>
+                              </a>
+                              {contactPhoneWhatsAppLink(req.phoneNumber) && (
+                                <a
+                                  href={contactPhoneWhatsAppLink(req.phoneNumber) || undefined}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  aria-label="فتح واتساب"
+                                  title="فتح واتساب"
+                                  className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#25D366]/10 border border-[#25D366]/40 hover:bg-[#25D366]/20 transition-colors shrink-0"
+                                >
+                                  <WhatsAppIcon className="w-4 h-4" />
+                                </a>
+                              )}
+                            </span>
                           ) : (
                             <span className="text-xs text-slate-400 font-mono">—</span>
                           )}
@@ -3720,6 +3802,7 @@ export default function StaffDashboardPage() {
                         {/* Decision Actions */}
                         <div className="pt-2 border-t border-slate-100">
                           {req.status === 'PENDING' ? (
+                            <>
                             <div className="flex items-center gap-2">
                               <button
                                 onClick={() => {
@@ -3744,6 +3827,19 @@ export default function StaffDashboardPage() {
                                 <span>رفض الطلب</span>
                               </button>
                             </div>
+                            <button
+                              onClick={() => handleRejectAndTransfer(req)}
+                              disabled={rejectingForTransferId === req.id}
+                              className="w-full mt-2 py-2.5 px-3 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                            >
+                              {rejectingForTransferId === req.id ? (
+                                <RefreshCw className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <ArrowRightLeft className="w-4 h-4" />
+                              )}
+                              <span>رفض الطلب وتحويل لعيادة أخرى</span>
+                            </button>
+                            </>
                           ) : (
                             <div className="text-3xs text-slate-500 text-center py-1">
                               <span>تمت المراجعة بواسطة {req.reviewedByName || 'الموظف'}</span>
@@ -3783,7 +3879,31 @@ export default function StaffDashboardPage() {
                             </td>
                             <td className="py-3 px-4">
                               <span className="font-bold text-[#163C3A] block">{req.patientName || '—'}</span>
-                              <span className="font-mono text-2xs text-[#8493A6]" dir="ltr">{req.phoneNumber || '—'}</span>
+                              {req.phoneNumber ? (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <a
+                                    href={contactPhoneTelLink(req.phoneNumber) || `tel:${req.phoneNumber}`}
+                                    className="font-mono text-2xs text-[#087F78] hover:underline"
+                                    dir="ltr"
+                                  >
+                                    {req.phoneNumber}
+                                  </a>
+                                  {contactPhoneWhatsAppLink(req.phoneNumber) && (
+                                    <a
+                                      href={contactPhoneWhatsAppLink(req.phoneNumber) || undefined}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      aria-label="فتح واتساب"
+                                      title="فتح واتساب"
+                                      className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#25D366]/10 border border-[#25D366]/40 hover:bg-[#25D366]/20 transition-colors shrink-0"
+                                    >
+                                      <WhatsAppIcon className="w-3.5 h-3.5" />
+                                    </a>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="font-mono text-2xs text-[#8493A6]" dir="ltr">—</span>
+                              )}
                             </td>
                             <td className="py-3 px-4">
                               <span className="font-semibold text-[#087F78] block">{req.clinicName || '—'}</span>
@@ -3821,7 +3941,7 @@ export default function StaffDashboardPage() {
                             </td>
                             <td className="py-3 px-4 text-center">
                               {req.status === 'PENDING' ? (
-                                <div className="flex items-center justify-center gap-2">
+                                <div className="flex flex-wrap items-center justify-center gap-2">
                                   <button
                                     onClick={() => {
                                       setReviewingReqId(req.id);
@@ -3841,6 +3961,18 @@ export default function StaffDashboardPage() {
                                     className="px-3 py-1.5 rounded-lg text-2xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition-colors cursor-pointer"
                                   >
                                     رفض الطلب
+                                  </button>
+                                  <button
+                                    onClick={() => handleRejectAndTransfer(req)}
+                                    disabled={rejectingForTransferId === req.id}
+                                    className="px-3 py-1.5 rounded-lg text-2xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition-colors inline-flex items-center gap-1 disabled:opacity-60 cursor-pointer"
+                                  >
+                                    {rejectingForTransferId === req.id ? (
+                                      <RefreshCw className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <ArrowRightLeft className="w-3 h-3" />
+                                    )}
+                                    رفض الطلب وتحويل لعيادة أخرى
                                   </button>
                                 </div>
                               ) : (
